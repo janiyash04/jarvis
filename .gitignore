@@ -37,3 +37,6 @@ skills/*.py
 
 # Large binary voice model (redistributable, not source)
 voices/*.onnx
+
+# Leftover git lock/temp files this bridge couldn't delete outright (safe to delete)
+_to_delete/
