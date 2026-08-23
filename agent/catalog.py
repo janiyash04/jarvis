@@ -1,0 +1,526 @@
+"""The authoritative catalogue of everything the model is allowed to invoke.
+
+Before this existed, ``gemini_client._TOOLS`` handed roughly 120 raw Python
+functions straight to the provider SDK's automatic function calling. The SDK
+executed them in-process with no permission gate, no timeout, no verification
+and no record -- which is precisely why JARVIS could report success for work
+that never happened.
+
+Every entry here declares, as data:
+
+- how dangerous the tool is (``permission``)
+- what it changes in the world (``side_effect``)
+- whether its own return value may establish success (``success_contract``)
+- how its postcondition is confirmed (``verification``)
+- whether re-running it is safe (``idempotent``) -- retries depend on this
+- how long it may run (``timeout_seconds``)
+
+Nothing outside this table is callable by the model. Adding a capability
+means adding a row, which forces the classification decision to be made
+explicitly instead of inherited by accident.
+
+Callables are referenced by module path and resolved lazily, so importing
+the catalogue never drags in Windows-only or hardware-only dependencies.
+That keeps the test suite hardware-free.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .ledger import SideEffect, SuccessContract
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    module: str
+    attribute: str
+    description: str
+    parameters: dict[str, str] = field(default_factory=dict)
+    required: tuple[str, ...] = ()
+    permission: str = "safe"
+    side_effect: SideEffect = SideEffect.NONE
+    success_contract: SuccessContract = SuccessContract.VERIFICATION_REQUIRED
+    verification: str = "none"
+    idempotent: bool = True
+    requires_confirmation: bool = False
+    timeout_seconds: float = 30.0
+
+    def json_schema(self) -> dict[str, object]:
+        return {
+            "type": "object",
+            "properties": {
+                key: {"type": value} for key, value in self.parameters.items()
+            },
+            "required": list(self.required),
+        }
+
+
+def _read(
+    name: str, module: str, attribute: str, description: str, **kwargs
+) -> ToolSpec:
+    """A pure read/query tool: no side effects, return value is authoritative."""
+    kwargs.setdefault("side_effect", SideEffect.NONE)
+    kwargs.setdefault("success_contract", SuccessContract.RETURN_VALUE)
+    kwargs.setdefault("idempotent", True)
+    return ToolSpec(name, module, attribute, description, **kwargs)
+
+
+def _internal(
+    name: str, module: str, attribute: str, description: str, **kwargs
+) -> ToolSpec:
+    """Changes only JARVIS's own state (memory, settings, UI mode)."""
+    kwargs.setdefault("side_effect", SideEffect.INTERNAL_STATE)
+    kwargs.setdefault("success_contract", SuccessContract.RETURN_VALUE)
+    kwargs.setdefault("idempotent", False)
+    return ToolSpec(name, module, attribute, description, **kwargs)
+
+
+def _acts(
+    name: str, module: str, attribute: str, description: str, **kwargs
+) -> ToolSpec:
+    """Changes the user's machine or the outside world: must be verified."""
+    kwargs.setdefault("side_effect", SideEffect.LOCAL_SYSTEM)
+    kwargs.setdefault("success_contract", SuccessContract.VERIFICATION_REQUIRED)
+    kwargs.setdefault("idempotent", False)
+    return ToolSpec(name, module, attribute, description, **kwargs)
+
+
+# --------------------------------------------------------------------------
+# The catalogue. Grouped by subsystem; ordering is cosmetic.
+# --------------------------------------------------------------------------
+
+_SPECS: tuple[ToolSpec, ...] = (
+    # -- applications, windows, URLs -------------------------------------
+    _acts("app.open", "tools.priority", "open_application",
+          "Open an application, file, or folder by name.",
+          parameters={"app_name": "string"}, required=("app_name",),
+          verification="process", idempotent=True),
+    _acts("app.close", "actions", "close_application",
+          "Close a running application by name.",
+          parameters={"app_name": "string"}, required=("app_name",),
+          permission="sensitive", verification="process"),
+    _acts("url.open", "tools.priority", "open_url",
+          "Open a URL in the browser.",
+          parameters={"url": "string"}, required=("url",),
+          permission="external", side_effect=SideEffect.EXTERNAL,
+          verification="url", idempotent=True),
+    _acts("web.show", "actions", "show_website",
+          "Display a website inside the dashboard.",
+          parameters={"url": "string"}, required=("url",),
+          permission="external", side_effect=SideEffect.EXTERNAL,
+          verification="url"),
+    _acts("map.open", "actions", "open_map",
+          "Open a location in a map.",
+          parameters={"query": "string"}, required=("query",),
+          permission="external", side_effect=SideEffect.EXTERNAL,
+          verification="url"),
+    _acts("video.play", "actions", "play_video",
+          "Play a video.", parameters={"query": "string"}, required=("query",),
+          permission="external", side_effect=SideEffect.EXTERNAL,
+          verification="url"),
+
+    # -- dashboard / UI ---------------------------------------------------
+    _acts("dashboard.show", "tools.priority", "show_dashboard",
+          "Restore the JARVIS dashboard.", verification="dashboard",
+          side_effect=SideEffect.INTERNAL_STATE, idempotent=True),
+    _acts("dashboard.minimize", "tools.priority", "dismiss_dashboard",
+          "Minimize the dashboard, leaving JARVIS running.",
+          verification="dashboard", side_effect=SideEffect.INTERNAL_STATE,
+          idempotent=True),
+    _internal("dashboard.pin", "actions", "pin_dashboard_to_corner",
+              "Pin the dashboard to a screen corner."),
+    _internal("dashboard.unpin", "actions", "unpin_dashboard",
+              "Unpin the dashboard."),
+    _internal("dashboard.widget.open", "actions", "open_dashboard_widget",
+              "Open a dashboard widget.",
+              parameters={"widget": "string"}, required=("widget",)),
+    _internal("dashboard.widget.close", "actions", "close_dashboard_widget",
+              "Close one dashboard widget.",
+              parameters={"widget": "string"}, required=("widget",)),
+    _internal("dashboard.widget.close_all", "actions",
+              "close_all_dashboard_widgets", "Close every dashboard widget."),
+    _internal("dashboard.widget.move", "actions", "move_dashboard_widget",
+              "Move a dashboard widget.",
+              parameters={"widget": "string", "position": "string"},
+              required=("widget",)),
+    _internal("dashboard.widget.resize", "actions", "resize_dashboard_widget",
+              "Resize a dashboard widget.",
+              parameters={"widget": "string", "size": "string"},
+              required=("widget",)),
+    _internal("kiosk.enter", "actions", "enter_kiosk_mode", "Enter kiosk mode."),
+    _internal("kiosk.exit", "actions", "exit_kiosk_mode", "Exit kiosk mode."),
+    _internal("ui.setting.set", "ui_tools", "configure_ui_setting",
+              "Change a UI-only preference.",
+              parameters={"name": "string", "value": "string"},
+              required=("name", "value")),
+    _read("ui.setting.list", "ui_tools", "get_ui_settings",
+          "Read current UI preferences."),
+
+    # -- files -------------------------------------------------------------
+    _read("file.read", "tools.priority", "read_file",
+          "Read text from a local file.",
+          parameters={"path": "string"}, required=("path",),
+          permission="sensitive"),
+    _acts("file.write", "tools.priority", "write_file",
+          "Write text to a local file (confirmed, then read back).",
+          parameters={"path": "string", "content": "string"},
+          required=("path", "content"),
+          permission="destructive", requires_confirmation=True,
+          verification="file"),
+    _acts("file.delete", "actions", "delete_file",
+          "Delete a file, preferring the Recycle Bin.",
+          parameters={"path": "string"}, required=("path",),
+          permission="destructive", side_effect=SideEffect.DESTRUCTIVE,
+          requires_confirmation=True, verification="file"),
+    _read("file.search", "actions", "search_files",
+          "Search for files by name.",
+          parameters={"query": "string"}, required=("query",),
+          permission="sensitive"),
+    _read("directory.list", "actions", "list_directory",
+          "List the contents of a directory.",
+          parameters={"path": "string"}, required=("path",),
+          permission="sensitive"),
+
+    # -- shell -------------------------------------------------------------
+    _acts("system.run_command", "actions", "run_command",
+          "Run a terminal command after explicit confirmation.",
+          parameters={"command": "string"}, required=("command",),
+          permission="administrative", side_effect=SideEffect.DESTRUCTIVE,
+          requires_confirmation=True, verification="none",
+          timeout_seconds=120.0),
+
+    # -- vision / camera ---------------------------------------------------
+    _read("screen.look", "vision_tools", "look_at_screen",
+          "Capture and describe the current screen.",
+          permission="sensitive", timeout_seconds=60.0),
+    _read("screen.read_text", "ocr_tools", "read_screen_text",
+          "OCR the visible screen text.", permission="sensitive",
+          timeout_seconds=60.0),
+    _read("screen.find_text", "ocr_tools", "find_text_on_screen",
+          "Locate on-screen text and return its coordinates.",
+          parameters={"text": "string"}, required=("text",),
+          permission="sensitive", timeout_seconds=60.0),
+    _read("camera.look", "camera_tools", "look_through_camera",
+          "Take a single camera frame and describe it.",
+          permission="sensitive", timeout_seconds=60.0),
+    _acts("camera.open", "tools.priority", "open_camera",
+          "Start the live camera feed.", permission="sensitive",
+          verification="camera", idempotent=True),
+    _acts("camera.close", "tools.priority", "close_camera",
+          "Stop the live camera feed.", permission="sensitive",
+          verification="camera", idempotent=True),
+    _acts("cursor.hand_control", "camera_feed", "control_cursor_with_hand",
+          "Control the mouse cursor with hand tracking.",
+          permission="sensitive", verification="none"),
+    _acts("gesture.start", "gesture", "start_gesture_control",
+          "Start gesture control.", permission="sensitive",
+          verification="none", idempotent=True),
+    _acts("gesture.stop", "gesture", "stop_gesture_control",
+          "Stop gesture control.", permission="sensitive",
+          verification="none", idempotent=True),
+
+    # -- desktop input -----------------------------------------------------
+    _read("screen.info", "desktop_control", "get_screen_info",
+          "Report screen and monitor geometry."),
+    _read("window.active", "desktop_control", "get_active_window",
+          "Report the currently focused window.", permission="sensitive"),
+    _acts("mouse.move", "desktop_control", "move_mouse",
+          "Move the mouse pointer.",
+          parameters={"x": "integer", "y": "integer"}, required=("x", "y"),
+          permission="sensitive", verification="none"),
+    _acts("mouse.click", "desktop_control", "mouse_click",
+          "Click the mouse.", parameters={"x": "integer", "y": "integer"},
+          permission="sensitive", verification="none"),
+    _acts("mouse.drag", "desktop_control", "mouse_drag",
+          "Drag the mouse between two points.",
+          parameters={"x1": "integer", "y1": "integer",
+                      "x2": "integer", "y2": "integer"},
+          permission="sensitive", verification="none"),
+    _acts("mouse.scroll", "desktop_control", "mouse_scroll",
+          "Scroll the mouse wheel.", parameters={"amount": "integer"},
+          permission="sensitive", verification="none"),
+    _acts("keyboard.type", "desktop_control", "type_text",
+          "Type text into the verified focused window.",
+          parameters={"text": "string"}, required=("text",),
+          permission="sensitive", verification="window_focus"),
+    _acts("keyboard.press", "desktop_control", "press_keys",
+          "Press a key combination.", parameters={"keys": "string"},
+          required=("keys",), permission="sensitive", verification="none"),
+    _acts("ui.run_steps", "ui_task_runner", "run_ui_steps",
+          "Execute a validated sequence of UI steps.",
+          parameters={"steps": "string", "goal": "string"},
+          required=("steps",), permission="sensitive",
+          verification="none", timeout_seconds=180.0),
+
+    # -- clipboard ---------------------------------------------------------
+    _read("clipboard.read", "tools.priority", "get_clipboard",
+          "Read the clipboard.", permission="sensitive"),
+    _acts("clipboard.write", "tools.priority", "set_clipboard",
+          "Set the clipboard.", parameters={"text": "string"},
+          required=("text",), permission="sensitive",
+          verification="clipboard", idempotent=True),
+
+    # -- media / power -----------------------------------------------------
+    _acts("media.control", "tools.priority", "media_control",
+          "Send a media control key.", parameters={"action": "string"},
+          required=("action",), verification="none"),
+    _acts("power.lock", "power_mgr", "lock_pc", "Lock the PC.",
+          permission="administrative", verification="none"),
+    _acts("power.sleep", "power_mgr", "sleep_pc", "Put the PC to sleep.",
+          permission="administrative", side_effect=SideEffect.DESTRUCTIVE,
+          requires_confirmation=True, verification="none"),
+    _acts("power.shutdown", "power_mgr", "shutdown_pc", "Shut down the PC.",
+          permission="administrative", side_effect=SideEffect.DESTRUCTIVE,
+          requires_confirmation=True, verification="none"),
+    _acts("power.restart", "power_mgr", "restart_pc", "Restart the PC.",
+          permission="administrative", side_effect=SideEffect.DESTRUCTIVE,
+          requires_confirmation=True, verification="none"),
+    _acts("power.cancel_shutdown", "power_mgr", "cancel_shutdown",
+          "Cancel a pending shutdown.", permission="administrative",
+          verification="none"),
+
+    # -- time, system, diagnostics ----------------------------------------
+    _read("datetime.current", "tools.priority", "get_datetime",
+          "Current local date and time."),
+    _read("system.diagnostics", "sysinfo", "get_system_diagnostics",
+          "CPU, memory, disk and battery status."),
+    _read("jarvis.self_check", "diagnostics_tools", "run_jarvis_self_check",
+          "Run JARVIS's internal health checks.", timeout_seconds=60.0),
+    _acts("jarvis.export_diagnostics", "diagnostics_tools",
+          "export_diagnostic_report", "Write a redacted diagnostic report.",
+          permission="sensitive", verification="file"),
+    _read("usage.check", "usage_tracker", "check_usage",
+          "Report API usage against quota."),
+
+    # -- web / research ----------------------------------------------------
+    _read("web.read_page", "webtools", "read_webpage",
+          "Fetch and read a web page.", parameters={"url": "string"},
+          required=("url",), permission="external", timeout_seconds=60.0),
+    _read("web.search", "webtools", "search_web",
+          "Search the web.", parameters={"query": "string"},
+          required=("query",), permission="external", timeout_seconds=60.0),
+    _read("web.research", "webtools", "research_topic",
+          "Research a topic across several sources.",
+          parameters={"topic": "string"}, required=("topic",),
+          permission="external", timeout_seconds=120.0),
+    _read("web.learn", "learning", "learn_online",
+          "Look something up and learn it.", parameters={"topic": "string"},
+          required=("topic",), permission="external", timeout_seconds=120.0),
+    _acts("research.start", "deep_research", "start_background_research",
+          "Start background research.", parameters={"topic": "string"},
+          required=("topic",), permission="external",
+          side_effect=SideEffect.INTERNAL_STATE, verification="none"),
+    _read("research.status", "deep_research", "get_research_status",
+          "Check background research progress."),
+    _acts("research.stop", "deep_research", "stop_background_research",
+          "Stop background research.", side_effect=SideEffect.INTERNAL_STATE,
+          verification="none"),
+    _read("news.get", "news", "get_news", "Fetch headlines.",
+          parameters={"topic": "string"}, permission="external",
+          timeout_seconds=60.0),
+    _read("stocks.quote", "stocks", "get_stock_quote",
+          "Fetch a stock quote.", parameters={"symbol": "string"},
+          required=("symbol",), permission="external", timeout_seconds=60.0),
+
+    # -- calendar and email (external, irreversible) -----------------------
+    _read("calendar.list", "google_services", "get_calendar_events",
+          "List upcoming calendar events.", permission="external",
+          timeout_seconds=60.0),
+    _acts("calendar.create", "google_services", "create_calendar_event",
+          "Create a calendar event.",
+          parameters={"summary": "string", "start": "string", "end": "string"},
+          required=("summary",), permission="external",
+          side_effect=SideEffect.EXTERNAL, requires_confirmation=True,
+          verification="none", timeout_seconds=60.0),
+    _acts("calendar.edit", "google_services", "edit_calendar_event",
+          "Edit a calendar event.", parameters={"query": "string"},
+          required=("query",), permission="external",
+          side_effect=SideEffect.EXTERNAL, requires_confirmation=True,
+          verification="none", timeout_seconds=60.0),
+    _acts("calendar.delete", "google_services", "delete_calendar_event",
+          "Delete a calendar event.", parameters={"query": "string"},
+          required=("query",), permission="external",
+          side_effect=SideEffect.DESTRUCTIVE, requires_confirmation=True,
+          verification="none", timeout_seconds=60.0),
+    _read("email.list", "google_services", "get_recent_emails",
+          "List recent emails.", permission="external", timeout_seconds=60.0),
+    _read("email.search", "google_services", "search_emails",
+          "Search email.", parameters={"query": "string"}, required=("query",),
+          permission="external", timeout_seconds=60.0),
+    _acts("email.compose", "google_services", "compose_email",
+          "Draft and, after confirmation, send an email.",
+          parameters={"to": "string", "subject": "string", "body": "string"},
+          required=("to",), permission="external",
+          side_effect=SideEffect.EXTERNAL, requires_confirmation=True,
+          verification="none", timeout_seconds=60.0),
+    _acts("email.delete", "google_services", "delete_email",
+          "Move a matching email to Trash.", parameters={"query": "string"},
+          required=("query",), permission="external",
+          side_effect=SideEffect.DESTRUCTIVE, requires_confirmation=True,
+          verification="none", timeout_seconds=60.0),
+
+    # -- assignments / briefing -------------------------------------------
+    _read("assignments.list", "assignments", "get_assignments",
+          "List assignments and due dates."),
+    _read("briefing.daily", "briefing", "get_daily_briefing",
+          "Build the daily briefing.", timeout_seconds=60.0),
+
+    # -- reminders, schedules, watch mode ----------------------------------
+    _internal("reminder.set", "reminders", "set_reminder", "Set a reminder.",
+              parameters={"text": "string", "when": "string"},
+              required=("text",)),
+    _read("reminder.list", "reminders", "list_reminders", "List reminders."),
+    _internal("reminder.cancel", "reminders", "cancel_reminder",
+              "Cancel a reminder.", parameters={"text": "string"},
+              required=("text",)),
+    _internal("routine.schedule", "scheduler", "schedule_routine",
+              "Schedule a routine.", parameters={"name": "string",
+                                                 "when": "string"},
+              required=("name",)),
+    _read("routine.scheduled", "scheduler", "list_scheduled_routines",
+          "List scheduled routines."),
+    _internal("routine.cancel_scheduled", "scheduler",
+              "cancel_scheduled_routine", "Cancel a scheduled routine.",
+              parameters={"name": "string"}, required=("name",)),
+    _internal("watch.start", "watch_mode", "start_watch_mode",
+              "Start ambient screen watching.", permission="sensitive"),
+    _internal("watch.stop", "watch_mode", "stop_watch_mode",
+              "Stop ambient screen watching.", permission="sensitive"),
+
+    # -- taught routines ---------------------------------------------------
+    _internal("routine.teach", "automation_tools", "teach_routine",
+              "Record a new taught routine.",
+              parameters={"name": "string"}, required=("name",)),
+    _read("routine.list", "automation_tools", "list_taught_routines",
+          "List taught routines."),
+    _read("routine.inspect", "automation_tools", "inspect_taught_routine",
+          "Inspect a taught routine's steps.",
+          parameters={"name": "string"}, required=("name",)),
+    _internal("routine.edit_step", "automation_tools",
+              "edit_taught_routine_step", "Edit one step of a routine.",
+              parameters={"name": "string", "step": "integer"},
+              required=("name",)),
+    _internal("routine.approve", "automation_tools", "approve_taught_routine",
+              "Approve a taught routine for playback.",
+              parameters={"name": "string"}, required=("name",),
+              permission="sensitive"),
+    _acts("routine.run", "automation_tools", "run_taught_routine",
+          "Play back an approved routine.", parameters={"name": "string"},
+          required=("name",), permission="sensitive", verification="none",
+          timeout_seconds=180.0),
+    _internal("routine.disable", "automation_tools", "disable_taught_routine",
+              "Disable a taught routine.", parameters={"name": "string"},
+              required=("name",)),
+
+    # -- skills and demos --------------------------------------------------
+    _acts("skill.build_and_run", "skill_forge", "build_and_run_script",
+          "Write and run a sandboxed script.",
+          parameters={"task": "string"}, required=("task",),
+          permission="administrative", side_effect=SideEffect.DESTRUCTIVE,
+          requires_confirmation=True, verification="none",
+          timeout_seconds=180.0),
+    _read("skill.list", "skill_forge", "list_skills", "List saved skills."),
+    _acts("skill.run", "skill_forge", "run_saved_skill",
+          "Run a saved skill.", parameters={"name": "string"},
+          required=("name",), permission="administrative",
+          requires_confirmation=True, verification="none",
+          timeout_seconds=180.0),
+    _internal("demo.record_start", "demo_recorder", "start_demo_recording",
+              "Start recording a demonstration.",
+              parameters={"name": "string"}, required=("name",),
+              permission="sensitive"),
+    _internal("demo.record_stop", "demo_recorder", "stop_demo_recording",
+              "Stop recording a demonstration.", permission="sensitive"),
+    _acts("demo.replay", "demo_recorder", "replay_demo",
+          "Replay a recorded demonstration.", parameters={"name": "string"},
+          required=("name",), permission="sensitive", verification="none",
+          timeout_seconds=180.0),
+    _read("demo.list", "demo_recorder", "list_demos", "List demonstrations."),
+
+    # -- memory ------------------------------------------------------------
+    _internal("memory.remember_fact", "memory", "remember_fact",
+              "Remember a durable fact about the user.",
+              parameters={"fact": "string"}, required=("fact",)),
+    _read("memory.recall_facts", "memory", "recall_facts",
+          "Recall facts relevant to a query.",
+          parameters={"query": "string"}, required=("query",)),
+    _internal("memory.forget_fact", "memory", "forget_fact",
+              "Forget a specific remembered fact.",
+              parameters={"fact": "string"}, required=("fact",),
+              permission="sensitive"),
+    _internal("memory.remember_procedure", "memory", "remember_procedure",
+              "Remember a procedure.", parameters={"name": "string",
+                                                   "steps": "string"},
+              required=("name",)),
+    _read("memory.recall_procedure", "memory", "recall_procedure",
+          "Recall a procedure.", parameters={"name": "string"},
+          required=("name",)),
+    _read("memory.list_procedures", "memory", "list_procedures",
+          "List known procedures."),
+    _internal("memory.remember_preference", "memory", "remember_preference",
+              "Remember a user preference.",
+              parameters={"name": "string", "value": "string"},
+              required=("name", "value")),
+    _read("memory.recall_preference", "memory", "recall_preference",
+          "Recall a user preference.", parameters={"name": "string"},
+          required=("name",)),
+    _internal("memory.set_dashboard_preference", "memory",
+              "set_dashboard_preference", "Set the dashboard startup preference.",
+              parameters={"value": "string"}, required=("value",)),
+    _read("memory.recall_dashboard_preference", "memory",
+          "recall_dashboard_preference", "Read the dashboard startup preference."),
+    _internal("memory.remember_project", "memory", "remember_project",
+              "Record a project.", parameters={"name": "string"},
+              required=("name",)),
+    _internal("memory.activate_project", "memory", "activate_project",
+              "Set the active project.", parameters={"name": "string"},
+              required=("name",)),
+    _read("memory.active_project", "memory", "recall_active_project",
+          "Read the active project."),
+    _internal("memory.remember_correction", "memory", "remember_correction",
+              "Record an explicit correction from the user.",
+              parameters={"correction": "string"}, required=("correction",)),
+    _internal("memory.propose_candidate", "memory", "propose_memory_candidate",
+              "Propose something for the user to approve remembering.",
+              parameters={"text": "string"}, required=("text",)),
+    _read("memory.search", "memory", "search_memory",
+          "Search stored memory.", parameters={"query": "string"},
+          required=("query",)),
+    _read("memory.view", "memory", "view_memory",
+          "View stored memory entries.", parameters={"kind": "string"}),
+    _internal("memory.delete", "memory", "delete_memory",
+              "Delete a memory entry by exact id.",
+              parameters={"entry_id": "string"}, required=("entry_id",),
+              permission="destructive", requires_confirmation=True),
+    _internal("memory.remember_lesson", "mind", "remember_lesson",
+              "Record a lesson learned from a correction.",
+              parameters={"goal": "string", "lesson": "string"},
+              required=("lesson",)),
+    _internal("memory.consolidate", "mind", "run_consolidation",
+              "Run the memory consolidation pass.", timeout_seconds=180.0),
+    _read("routine.usual", "workflow_predictor", "what_do_i_usually_do",
+          "Report the user's usual routine for a time of day.",
+          parameters={"time_of_day": "string"}),
+)
+
+
+_BY_NAME: dict[str, ToolSpec] = {spec.name: spec for spec in _SPECS}
+
+
+def all_specs() -> tuple[ToolSpec, ...]:
+    return _SPECS
+
+
+def get(name: str) -> ToolSpec | None:
+    return _BY_NAME.get(name)
+
+
+def names() -> tuple[str, ...]:
+    return tuple(_BY_NAME)
+
+
+def requires_confirmation(name: str) -> bool:
+    spec = _BY_NAME.get(name)
+    return bool(spec and spec.requires_confirmation)
