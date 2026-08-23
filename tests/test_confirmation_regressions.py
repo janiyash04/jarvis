@@ -2,7 +2,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-import google_services
+import pytest
+
+# google_services imports the Google OAuth client stack at module scope.
+# Where that optional dependency is absent (a non-Windows dev box, CI), skip
+# this module cleanly rather than aborting collection for the whole suite.
+google_services = pytest.importorskip(
+    "google_services",
+    reason="google-auth / google-api-python-client not installed",
+)
+
 import learning
 import memory
 

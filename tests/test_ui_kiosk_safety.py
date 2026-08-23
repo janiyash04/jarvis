@@ -1,8 +1,14 @@
 import unittest
 from unittest.mock import Mock, call, patch
 
+import pytest
+
 from core import UIMode
-from ui import JarvisUI
+
+# ui.py imports pywebview at module scope, which is Windows/desktop-only.
+# Skip cleanly where it is unavailable instead of failing collection.
+_ui = pytest.importorskip("ui", reason="pywebview not installed")
+JarvisUI = _ui.JarvisUI
 
 
 class KioskSafetyTests(unittest.TestCase):
