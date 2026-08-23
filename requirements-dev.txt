@@ -1,0 +1,17 @@
+# Development / test dependencies.
+#
+# Deliberately separate from requirements.txt: nothing here is needed to RUN
+# JARVIS, only to test it. Installing it into the same venv is fine.
+#
+#   venv\Scripts\pip install -r requirements-dev.txt
+#
+# A compatible range rather than an exact pin: the suite uses only stable
+# pytest APIs (unittest-style TestCase classes, importorskip, ini config), so
+# a range avoids an upgrade treadmill while still excluding the next major
+# version, where collection behaviour could change.
+#
+# No subtest plugin is required: the suite uses stdlib
+# unittest.TestCase.subTest, which pytest reports natively (verified against
+# pytest 9.1.1 with no plugins installed -- 38 subtests reported).
+
+pytest>=8.0,<10.0
