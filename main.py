@@ -42,6 +42,36 @@ from planner import (
 from security.runtime import emergency_stop
 from providers import AIRequest
 from providers.runtime import provider_router
+
+
+def _answer(text: str, *, source: str) -> str:
+    """The single grounded path to a spoken reply.
+
+    Voice and typed input previously had two separate call sites that each
+    ended in ``provider_router.generate(AIRequest(text)).text`` and spoke the
+    result unchecked -- so any grounding fix had to be made twice and the
+    model's last sentence was never reconciled against what actually ran.
+    Both now funnel through here, which routes into the agent runtime
+    (tool gateway -> verification -> execution ledger -> truthfulness guard).
+
+    The request is classified first so an actionable ask can only reach a
+    provider that genuinely has tools; a text-only fallback must never get
+    the chance to narrate an action it cannot perform.
+    """
+    from agent.risk import classify
+
+    classification = classify(text)
+    return provider_router.generate(
+        AIRequest(
+            text,
+            metadata={
+                "source": source,
+                "kind": classification.kind.value,
+                "risk": classification.risk.value,
+            },
+            requires_tools=classification.requires_tools,
+        )
+    ).text
 from performance.models import MetricName
 from performance.runtime import performance_tracker
 from voice_manager import LegacyVoiceBackend, VoiceManager
@@ -409,7 +439,7 @@ def _run_session(
         tray.set_status("thinking")
 
         try:
-            reply = provider_router.generate(AIRequest(command)).text
+            reply = _answer(command, source="voice")
         except Exception as e:
             reply = f"Sorry, something went wrong: {e}"
             tray.notify(reply)
@@ -491,7 +521,7 @@ def _make_typed_handler(
             }[plan_result.status]
             state.complete_plan(final_task_state)
             return plan_result.message, None
-        return provider_router.generate(AIRequest(text)).text, None
+        return _answer(text, source="typed"), None
 
     def _on_typed(text: str):
         with _typed_lock:

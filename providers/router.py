@@ -1,5 +1,7 @@
 """Capability, preference, health, and privacy-aware provider routing."""
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+
 from core.result import ResultStatus
 from performance.models import MetricName
 from performance.runtime import performance_tracker
@@ -44,7 +46,18 @@ class ProviderRouter:
                     MetricName.PROVIDER,
                     tags={"provider": provider.name, "tier": request.tier.value},
                 ):
-                    response = provider.generate(request)
+                    response = self._generate_with_timeout(provider, request)
+            except FutureTimeout:
+                # AIRequest.timeout_seconds was previously declared and never
+                # enforced: a provider that hung held the turn open forever,
+                # with the voice loop stuck in "thinking". Time it out and try
+                # the next candidate instead.
+                errors.append(f"{provider.name}:timeout")
+                try:
+                    provider.cancel()
+                except Exception:
+                    pass
+                continue
             except Exception as exc:
                 errors.append(f"{provider.name}:{type(exc).__name__}")
                 continue
@@ -59,6 +72,27 @@ class ProviderRouter:
             error_code="NO_PROVIDER_AVAILABLE",
             finish_reason=";".join(errors),
         )
+
+    @staticmethod
+    def _generate_with_timeout(provider, request: AIRequest):
+        """Bound a provider call by the request's declared timeout.
+
+        The worker thread is not killable, so a hung provider still leaks a
+        thread; what this guarantees is that the *caller* is released and the
+        turn can fail over or report honestly rather than hanging silently.
+        """
+        timeout = getattr(request, "timeout_seconds", None)
+        if not timeout or timeout <= 0:
+            return provider.generate(request)
+
+        executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix=f"provider-{provider.name}"
+        )
+        try:
+            future = executor.submit(provider.generate, request)
+            return future.result(timeout=timeout)
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
 
     def cancel_all(self) -> None:
         for provider in self._registry.list():

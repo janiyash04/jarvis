@@ -28,6 +28,14 @@ class ProviderCapabilities:
     location: ProviderLocation
 
     def supports(self, request: "AIRequest") -> bool:
+        if request.requires_tools and AICapability.TOOLS not in self.capabilities:
+            # A text-only provider must never be handed a request that needs
+            # to *do* something. Without this check a quota-exhausted turn
+            # could fall through to the local Ollama model, which has no
+            # tools at all, and it would answer as though it had performed
+            # the action -- exactly the fabricated-success failure mode the
+            # agent runtime exists to prevent.
+            return False
         return (
             request.required_capabilities <= self.capabilities
             and request.tier in self.tiers
@@ -43,6 +51,9 @@ class AIRequest:
     preferred_provider: str | None = None
     timeout_seconds: float = 60.0
     metadata: dict[str, object] = field(default_factory=dict)
+    # True when the request may need to perform an action. Only providers
+    # that actually expose tools may serve it.
+    requires_tools: bool = False
 
 
 @dataclass(frozen=True)
