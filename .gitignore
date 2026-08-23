@@ -1,0 +1,39 @@
+# Secrets
+.env
+credentials.json
+token.json
+
+# Databases and runtime state
+*.db
+*.db-shm
+*.db-wal
+jarvis_daily.json
+jarvis_ui_settings.json
+.release/
+
+# Logs and diagnostics
+*.log
+diagnostic_exports/
+
+# Python
+venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+
+# Large redistributable binaries (not source, re-downloadable)
+ffmpeg.exe
+ffprobe.exe
+hand_landmarker.task
+
+# Media captured at runtime
+*.wav
+*.mp3
+
+# Recorded demos / skills (runtime-generated, not source)
+demos/*.json
+skills/*.py
+!skills/__init__.py
+
+# Large binary voice model (redistributable, not source)
+voices/*.onnx

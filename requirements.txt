@@ -1,0 +1,22 @@
+google-genai
+SpeechRecognition
+pyttsx3
+pyaudio
+python-dotenv
+pystray
+Pillow
+google-auth-oauthlib
+google-api-python-client
+edge-tts
+pygame
+numpy
+piper-tts
+pywin32
+staticmap
+requests
+pywebview
+pythonnet
+# gesture control (optional -- only needed for start_gesture_control)
+mediapipe
+opencv-python
+pyautogui

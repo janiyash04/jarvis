@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
+<link href="https://fonts.googleapis.com/css2?family=Jura:wght@300;400;500;600&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+  html,body{margin:0;padding:0;background:#050a14;overflow:hidden}
+  a{color:#5ab8ff;text-decoration:none}
+  a:hover{color:#a8dcff}
+  ::selection{background:rgba(80,160,255,.3)}
+  ::-webkit-scrollbar{width:5px}
+  ::-webkit-scrollbar-thumb{background:rgba(90,160,255,.18);border-radius:3px}
+  ::-webkit-scrollbar-track{background:transparent}
+  @keyframes jv-fade{from{opacity:0}to{opacity:1}}
+  @property --jvang{syntax:'<angle>';inherits:false;initial-value:0deg}
+  @keyframes jv-spin{to{--jvang:360deg}}
+  @keyframes jv-wscan{0%{top:-45%}22%{top:115%}100%{top:115%}}
+  @keyframes jv-brkt{from{opacity:0;transform:scale(.15)}to{opacity:1;transform:scale(1)}}
+  @keyframes jv-matbody{0%{opacity:0;transform:scale(.55)}42%{opacity:.95;transform:scale(1.02)}50%{opacity:.25;transform:scale(1.02)}58%{opacity:1;transform:scale(1) translateX(-1.5px)}66%{opacity:.55;transform:scale(.995) translateX(1.5px)}74%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+  @keyframes jv-rowin{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
+  @keyframes jv-blink2{0%,100%{opacity:1}50%{opacity:.15}}
+  @keyframes jv-hex{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+</style>
+</helmet>
+
+<div style="position:fixed; inset:0; background:#050a14; color:#dce8f5; font-family:'Jura',sans-serif; overflow:hidden; user-select:none">
+
+  <!-- faint grid backdrop -->
+  <div style="position:absolute; inset:0; background-image:linear-gradient(rgba(90,150,220,.055) 1px, transparent 1px), linear-gradient(90deg, rgba(90,150,220,.055) 1px, transparent 1px); background-size:44px 44px; pointer-events:none"></div>
+  <div style="position:absolute; inset:0; background:radial-gradient(ellipse 90% 75% at 50% 45%, transparent 40%, rgba(3,6,12,.75) 100%); pointer-events:none"></div>
+
+  <!-- top notch detail -->
+  <div style="position:absolute; top:10px; left:50%; transform:translateX(-50%); width:220px; height:12px; border-bottom:1px solid rgba(120,180,255,.22); border-left:1px solid rgba(120,180,255,.22); border-right:1px solid rgba(120,180,255,.22); clip-path:polygon(0 100%, 8% 0, 92% 0, 100% 100%); pointer-events:none"></div>
+
+  <!-- ══════════ AMBIENT MODE (clock) ══════════ -->
+  <sc-if value="{{ isAmbient }}" hint-placeholder-val="{{ false }}">
+    <div style="position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding-bottom:76px; box-sizing:border-box; animation:jv-fade .6s ease" data-screen-label="Ambient Clock">
+      <div style="position:relative; width:min(300px,38vh); height:min(300px,38vh); display:flex; align-items:center; justify-content:center">
+        <canvas ref="{{ sphereRef }}" style="position:absolute; inset:0; width:100%; height:100%"></canvas>
+        <div style="position:relative; font-size:21px; font-weight:400; letter-spacing:.5em; text-indent:.5em; color:#eef6ff; text-shadow:0 0 16px rgba(120,190,255,.6)">JARVIS</div>
+      </div>
+      <div style="font-family:'Share Tech Mono',monospace; font-size:min(64px,9vh); letter-spacing:.28em; text-indent:.28em; color:#e8f2fc; text-shadow:0 0 24px rgba(120,190,255,.35); margin-top:4px">{{ clockHM }}</div>
+      <div style="font-size:12px; font-weight:500; letter-spacing:.42em; text-indent:.42em; color:rgba(190,215,240,.5)">{{ clockDate }}</div>
+    </div>
+  </sc-if>
+
+  <!-- ══════════ CORE MODE (ring) ══════════ -->
+  <sc-if value="{{ isCore }}" hint-placeholder-val="{{ true }}">
+    <div style="position:absolute; inset:0; animation:jv-fade .6s ease; pointer-events:none" data-screen-label="Core Ring">
+      <div style="position:absolute; bottom:120px; left:0; right:0; text-align:center; font-size:11px; letter-spacing:.4em; text-indent:.4em; color:{{ stateColor }}; opacity:.85">{{ stateLabel }}</div>
+    </div>
+  </sc-if>
+
+  <!-- ══════════ DASHBOARD MODE ══════════ -->
+  <sc-if value="{{ isDash }}" hint-placeholder-val="{{ false }}">
+    <div style="position:absolute; inset:0; display:flex; flex-direction:column; animation:jv-fade .6s ease" data-screen-label="Dashboard">
+
+      <!-- ticker -->
+      <div style="display:flex; gap:34px; padding:14px 28px 10px; overflow:hidden; white-space:nowrap; border-bottom:1px solid rgba(120,180,255,.08); font-family:'Share Tech Mono',monospace">
+        <sc-for list="{{ ticker }}" as="t" hint-placeholder-count="6">
+          <div style="display:flex; gap:9px; font-size:11.5px; flex:0 0 auto">
+            <span style="color:rgba(190,215,240,.55)">{{ t.label }}</span>
+            <span style="color:#dce8f5">{{ t.value }}</span>
+            <span style="color:{{ t.deltaColor }}">{{ t.delta }}</span>
+          </div>
+        </sc-for>
+      </div>
+
+      <div style="flex:1; display:grid; grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr); gap:18px; padding:18px 28px 22px; min-height:0">
+
+        <!-- LEFT: live feed + headlines -->
+        <div style="display:flex; flex-direction:column; gap:16px; min-height:0">
+          <div style="flex:1.6; min-height:0; border:1px solid rgba(120,180,255,.14); background:rgba(8,16,30,.5); position:relative; overflow:hidden">
+            <div style="position:absolute; top:10px; left:14px; display:flex; align-items:center; gap:8px; z-index:2">
+              <div style="width:7px; height:7px; border-radius:50%; background:#ff4d4d; box-shadow:0 0 8px rgba(255,77,77,.8)"></div>
+              <div style="font-size:10px; letter-spacing:.32em; color:rgba(220,235,250,.75)">LIVE FEED</div>
+            </div>
+            <div style="position:absolute; inset:0">
+              <x-import component-from-global-scope="image-slot" from="./image-slot.js" id="live-feed" placeholder="Drop a news frame / stream still here" hint-size="100%,100%"></x-import>
+            </div>
+          </div>
+          <div style="flex:1; min-height:0; display:flex; flex-direction:column; border:1px solid rgba(120,180,255,.14); background:rgba(8,16,30,.5)">
+            <div style="font-size:10px; letter-spacing:.32em; color:rgba(140,190,250,.7); padding:11px 16px; border-bottom:1px solid rgba(120,180,255,.08)">WORLD // NEWS</div>
+            <div style="flex:1; overflow-y:auto; scrollbar-width:thin; padding:6px 0">
+              <sc-for list="{{ news }}" as="n" hint-placeholder-count="4">
+                <div style="display:flex; gap:12px; padding:8px 16px; align-items:baseline">
+                  <span style="color:rgba(120,180,255,.55); font-size:11px; font-family:'Share Tech Mono',monospace">▸</span>
+                  <div style="flex:1; min-width:0">
+                    <div style="font-size:13px; color:#d5e4f2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">{{ n.title }}</div>
+                    <div style="font-size:10px; color:rgba(170,200,230,.4); margin-top:2px; letter-spacing:.08em">{{ n.meta }}</div>
+                  </div>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: chart + conversation -->
+        <div style="display:flex; flex-direction:column; gap:16px; min-height:0">
+          <div style="flex:0 0 30%; border:1px solid rgba(120,180,255,.14); background:rgba(8,16,30,.5); display:flex; flex-direction:column; min-height:0">
+            <div style="display:flex; justify-content:space-between; padding:11px 16px; border-bottom:1px solid rgba(120,180,255,.08)">
+              <div style="font-size:10px; letter-spacing:.32em; color:rgba(140,190,250,.7)">COMMODITIES // 1M</div>
+              <div style="font-size:10px; font-family:'Share Tech Mono',monospace; color:#4dd08a">{{ chartDelta }}</div>
+            </div>
+            <canvas ref="{{ chartRef }}" style="flex:1; width:100%; min-height:0"></canvas>
+          </div>
+          <div style="flex:1; min-height:0; display:flex; flex-direction:column; border:1px solid rgba(120,180,255,.14); background:rgba(8,16,30,.5); position:relative; overflow:hidden">
+            <div style="flex:1; overflow-y:auto; scrollbar-width:thin; padding:14px 16px; display:flex; flex-direction:column; gap:10px" ref="{{ logRef }}">
+              <sc-for list="{{ log }}" as="m" hint-placeholder-count="3">
+                <div style="font-size:12.5px; line-height:1.65; color:{{ m.color }}; font-family:'Share Tech Mono',monospace; white-space:pre-wrap">{{ m.text }}</div>
+              </sc-for>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; padding:10px 16px; border-top:1px solid rgba(120,180,255,.08); font-family:'Share Tech Mono',monospace">
+              <span style="color:rgba(120,180,255,.7); font-size:13px">&gt;</span>
+              <input ref="{{ inputRef }}" onKeyDown="{{ onInputKey }}" placeholder="ask jarvis…" style="flex:1; background:transparent; border:none; outline:none; color:#dce8f5; font-family:inherit; font-size:12.5px; letter-spacing:.03em"></input>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- ══════════ THE RING (persistent, flies between positions) ══════════ -->
+  <div style="position:absolute; left:50%; top:50%; width:340px; height:340px; margin:-170px 0 0 -170px; transform:{{ ringTransform }}; opacity:{{ ringOpacity }}; transition:transform .9s cubic-bezier(.6,.05,.2,1), opacity .5s ease; z-index:8; pointer-events:{{ ringPE }}; cursor:pointer" onClick="{{ cycleState }}">
+    <canvas ref="{{ ringRef }}" style="position:absolute; inset:0; width:100%; height:100%"></canvas>
+    <div style="position:absolute; left:50%; top:50%; width:132px; height:132px; margin:-66px 0 0 -66px; border-radius:50%; background:radial-gradient(circle at 38% 32%, #0a1424, #030509 70%); display:flex; align-items:center; justify-content:center; box-shadow:inset 0 0 24px rgba(0,0,0,.9)">
+      <div style="font-size:16px; font-weight:400; letter-spacing:.44em; text-indent:.44em; color:#f2f8ff; text-shadow:0 0 12px rgba(140,200,255,.7)">JARVIS</div>
+    </div>
+  </div>
+
+  <!-- ══════════ FLOATING WIDGETS ══════════ -->
+  <sc-for list="{{ widgets }}" as="w" hint-placeholder-count="0">
+    <div onPointerDown="{{ w.focus }}" style="position:absolute; left:{{ w.left }}; top:{{ w.top }}; width:{{ w.width }}; height:{{ w.height }}; z-index:{{ w.z }}; transform:{{ w.xform }}; opacity:{{ w.xop }}; transition:{{ w.xtrans }}; perspective:700px">
+      <div ref="{{ w.tiltRef }}" onPointerMove="{{ w.tiltMove }}" onPointerLeave="{{ w.tiltLeave }}" style="position:relative; width:100%; height:100%; transition:transform .18s ease-out; transform-style:preserve-3d">
+
+        <!-- corner brackets -->
+        <div style="position:absolute; top:-5px; left:-5px; width:15px; height:15px; border-top:1px solid rgba(150,205,255,.85); border-left:1px solid rgba(150,205,255,.85); transform-origin:top left; animation:jv-brkt .2s .0s both"></div>
+        <div style="position:absolute; top:-5px; right:-5px; width:15px; height:15px; border-top:1px solid rgba(150,205,255,.85); border-right:1px solid rgba(150,205,255,.85); transform-origin:top right; animation:jv-brkt .2s .05s both"></div>
+        <div style="position:absolute; bottom:-5px; right:-5px; width:15px; height:15px; border-bottom:1px solid rgba(150,205,255,.85); border-right:1px solid rgba(150,205,255,.85); transform-origin:bottom right; animation:jv-brkt .2s .1s both"></div>
+        <div style="position:absolute; bottom:-5px; left:-5px; width:15px; height:15px; border-bottom:1px solid rgba(150,205,255,.85); border-left:1px solid rgba(150,205,255,.85); transform-origin:bottom left; animation:jv-brkt .2s .15s both"></div>
+
+        <!-- body -->
+        <div style="position:absolute; inset:0; display:flex; flex-direction:column; border:1px solid rgba(120,180,255,.16); background:rgba(7,13,25,.82); backdrop-filter:blur(14px); box-shadow:0 18px 50px rgba(0,0,0,.55); animation:jv-matbody .55s .18s both; overflow:hidden">
+          <div onPointerDown="{{ w.drag }}" style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border-bottom:1px solid rgba(120,180,255,.1); cursor:grab; touch-action:none; flex:0 0 auto">
+            <div style="font-size:9px; letter-spacing:.32em; color:rgba(140,190,250,.75)">{{ w.title }}</div>
+            <button onClick="{{ w.close }}" onPointerDown="{{ w.stop }}" style="background:none; border:none; color:rgba(180,205,230,.5); cursor:pointer; font-size:12px; padding:0 2px; line-height:1" style-hover="color:#ff8a8a">✕</button>
+          </div>
+
+          <div style="flex:1; min-height:0; position:relative; display:flex; flex-direction:column">
+            <sc-if value="{{ w.isNews }}" hint-placeholder-val="{{ false }}">
+              <div style="flex:1; overflow-y:auto; scrollbar-width:thin; padding:6px 0">
+                <sc-for list="{{ news }}" as="n" hint-placeholder-count="3">
+                  <div style="display:flex; gap:10px; padding:7px 14px; align-items:baseline; animation:jv-rowin .35s both; animation-delay:{{ n.delay }}">
+                    <span style="color:rgba(120,180,255,.55); font-size:11px; font-family:'Share Tech Mono',monospace">▸</span>
+                    <div style="flex:1; min-width:0">
+                      <div style="font-size:12.5px; color:#d5e4f2">{{ n.title }}</div>
+                      <div style="font-size:9.5px; color:rgba(170,200,230,.4); margin-top:2px; letter-spacing:.08em">{{ n.meta }}</div>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ w.isChart }}" hint-placeholder-val="{{ false }}">
+              <canvas ref="{{ w.canvasRef }}" style="flex:1; width:100%; min-height:0"></canvas>
+            </sc-if>
+            <sc-if value="{{ w.isFeed }}" hint-placeholder-val="{{ false }}">
+              <div style="position:absolute; inset:0">
+                <x-import component-from-global-scope="image-slot" from="./image-slot.js" id="widget-feed" placeholder="Drop an image / stream still" hint-size="100%,100%"></x-import>
+              </div>
+            </sc-if>
+            <sc-if value="{{ w.isClock }}" hint-placeholder-val="{{ false }}">
+              <div style="flex:1; display:flex; align-items:center; justify-content:center; gap:20px">
+                <div style="position:relative; width:72px; height:72px; flex:0 0 auto">
+                  <div style="position:absolute; inset:0; border:1px solid rgba(120,180,255,.28); border-radius:50%"></div>
+                  <div style="position:absolute; inset:6px; border:1px dashed rgba(120,180,255,.14); border-radius:50%"></div>
+                  <div style="position:absolute; inset:0; transform:{{ secRot }}; transition:transform .5s linear">
+                    <div style="position:absolute; top:-2.5px; left:50%; margin-left:-2.5px; width:5px; height:5px; border-radius:50%; background:#cfe8ff; box-shadow:0 0 8px rgba(140,200,255,.95)"></div>
+                  </div>
+                  <div style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-family:'Share Tech Mono',monospace; font-size:14px; color:#7cc2ff">{{ secStr }}</div>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start">
+                  <div style="font-family:'Share Tech Mono',monospace; font-size:34px; letter-spacing:.18em; color:#e8f2fc; text-shadow:0 0 18px rgba(120,190,255,.35)">{{ clockHM }}</div>
+                  <div style="font-size:9px; letter-spacing:.32em; color:rgba(190,215,240,.5)">{{ clockDate }}</div>
+                </div>
+              </div>
+            </sc-if>
+            <sc-if value="{{ w.isAssign }}" hint-placeholder-val="{{ false }}">
+              <div style="flex:1; overflow-y:auto; scrollbar-width:thin; padding:8px 0">
+                <sc-for list="{{ assigns }}" as="a" hint-placeholder-count="3">
+                  <div style="display:flex; align-items:center; gap:12px; padding:9px 14px; margin:3px 10px; border-left:2px solid {{ a.bar }}; background:{{ a.bg }}; animation:jv-rowin .35s both; animation-delay:{{ a.delay }}">
+                    <div style="flex:1; min-width:0">
+                      <div style="font-size:12.5px; color:#dff0fb; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">{{ a.name }}</div>
+                      <div style="font-size:9px; color:rgba(170,200,230,.4); letter-spacing:.12em; margin-top:2px">{{ a.due }}</div>
+                    </div>
+                    <div style="font-size:9px; letter-spacing:.14em; color:{{ a.badgeColor }}; border:1px solid {{ a.badgeBorder }}; padding:2px 7px; white-space:nowrap; font-family:'Share Tech Mono',monospace">{{ a.badge }}</div>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ w.isInfo }}" hint-placeholder-val="{{ false }}">
+              <div style="flex:1; overflow-y:auto; scrollbar-width:thin; padding:12px 16px; font-family:'Share Tech Mono',monospace; font-size:12px; line-height:1.9; color:#9fd0f5; white-space:pre-wrap; text-shadow:0 0 8px rgba(120,190,255,.2)">{{ infoText }}</div>
+            </sc-if>
+            <sc-if value="{{ w.isMap }}" hint-placeholder-val="{{ false }}">
+              <div style="position:absolute; inset:0">
+                <x-import component-from-global-scope="image-slot" from="./image-slot.js" id="widget-map" placeholder="Drop a map image here" hint-size="100%,100%"></x-import>
+              </div>
+              <div style="position:absolute; inset:0; pointer-events:none; background-image:linear-gradient(rgba(120,180,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(120,180,255,.05) 1px, transparent 1px); background-size:40px 40px"></div>
+              <div style="position:absolute; left:50%; top:50%; width:26px; height:26px; margin:-13px 0 0 -13px; pointer-events:none; border:1px solid rgba(150,205,255,.5); border-radius:50%"></div>
+              <div style="position:absolute; left:50%; top:50%; width:1px; height:38px; margin:-19px 0 0 0; pointer-events:none; background:rgba(150,205,255,.4)"></div>
+              <div style="position:absolute; left:50%; top:50%; width:38px; height:1px; margin:0 0 0 -19px; pointer-events:none; background:rgba(150,205,255,.4)"></div>
+              <div style="position:absolute; bottom:6px; left:10px; pointer-events:none; font-family:'Share Tech Mono',monospace; font-size:9px; color:rgba(160,210,255,.65); text-shadow:0 1px 4px rgba(0,0,0,.9)">GRID 34.05N 118.24W // SCALE 1:50K</div>
+            </sc-if>
+          </div>
+
+          <!-- ambient status strip -->
+          <div style="display:flex; align-items:center; gap:8px; padding:3px 10px; border-top:1px solid rgba(120,180,255,.08); font-family:'Share Tech Mono',monospace; font-size:8px; color:rgba(120,180,255,.4); flex:0 0 auto">
+            <div style="width:5px; height:5px; border-radius:50%; background:#7cc2ff; box-shadow:0 0 6px rgba(124,194,255,.8); animation:jv-blink2 1.4s infinite; flex:0 0 auto"></div>
+            <div style="flex:1; overflow:hidden; white-space:nowrap">
+              <div style="display:inline-flex; gap:8px; animation:jv-hex 16s linear infinite"><span>{{ hexStr }}</span><span>{{ hexStr }}</span></div>
+            </div>
+          </div>
+
+          <!-- scan-line sweep -->
+          <div style="position:absolute; inset:0; overflow:hidden; pointer-events:none">
+            <div style="position:absolute; left:0; right:0; height:34%; top:-45%; background:linear-gradient(180deg, transparent, rgba(120,190,255,.05), rgba(160,215,255,.11), transparent); animation:jv-wscan 6.5s linear infinite; animation-delay:{{ w.scanDelay }}"></div>
+          </div>
+        </div>
+
+        <!-- rotating gradient border -->
+        <div style="position:absolute; inset:-1px; pointer-events:none; padding:1px; background:conic-gradient(from var(--jvang), transparent 0deg, rgba(124,194,255,.6) 35deg, transparent 75deg, transparent 180deg, rgba(124,194,255,.28) 215deg, transparent 255deg); -webkit-mask:linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); -webkit-mask-composite:xor; mask:linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); mask-composite:exclude; animation:jv-spin 7s linear infinite"></div>
+
+        <div onPointerDown="{{ w.resize }}" style="position:absolute; right:0; bottom:0; width:18px; height:18px; cursor:nwse-resize; touch-action:none; background:linear-gradient(135deg, transparent 55%, rgba(140,200,255,.45) 55%, rgba(140,200,255,.45) 62%, transparent 62%, transparent 75%, rgba(140,200,255,.45) 75%, rgba(140,200,255,.45) 82%, transparent 82%)"></div>
+      </div>
+    </div>
+  </sc-for>
+
+  <!-- widget menu -->
+  <sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="position:absolute; bottom:74px; left:50%; transform:translateX(-50%); display:flex; flex-direction:column; gap:2px; padding:6px; border:1px solid rgba(120,180,255,.15); background:rgba(8,14,26,.85); backdrop-filter:blur(12px); border-radius:10px; z-index:20; animation:jv-fade .2s ease">
+      <sc-for list="{{ widgetMenu }}" as="wm" hint-placeholder-count="4">
+        <button onClick="{{ wm.toggle }}" style="display:flex; align-items:center; gap:10px; background:none; border:none; color:{{ wm.color }}; font-family:'Jura',sans-serif; font-size:11px; letter-spacing:.18em; padding:7px 14px; cursor:pointer; border-radius:6px; text-align:left" style-hover="background:rgba(70,150,255,.12); color:#eaf4ff">
+          <span style="width:12px; font-size:10px">{{ wm.mark }}</span>{{ wm.name }}
+        </button>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <!-- ══════════ DOCK ══════════ -->
+  <div style="position:absolute; bottom:22px; left:50%; transform:translateX(-50%); display:flex; gap:10px; padding:8px 14px; border:1px solid rgba(120,180,255,.12); background:rgba(8,14,26,.6); backdrop-filter:blur(10px); border-radius:99px; z-index:10">
+    <sc-for list="{{ dock }}" as="d" hint-placeholder-count="3">
+      <button onClick="{{ d.go }}" title="{{ d.name }}" style="width:34px; height:34px; border-radius:50%; border:1px solid {{ d.border }}; background:{{ d.bg }}; color:{{ d.fg }}; cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:13px; font-family:'Jura',sans-serif; padding:0; transition:all .2s" style-hover="border-color:rgba(140,200,255,.5); color:#eaf4ff">{{ d.glyph }}</button>
+    </sc-for>
+    <button onClick="{{ toggleMenu }}" title="Widgets" style="width:34px; height:34px; border-radius:50%; border:1px solid {{ menuBorder }}; background:{{ menuBg }}; color:{{ menuFg }}; cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:15px; font-family:'Jura',sans-serif; padding:0; transition:all .2s" style-hover="border-color:rgba(140,200,255,.5); color:#eaf4ff">＋</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = {
+    mode: 'core',                 // 'ambient' | 'core' | 'dash'
+    voice: 'idle',                // 'idle' | 'listening' | 'thinking' | 'speaking'
+    now: new Date(),
+    widgets: [],                  // [{type,x,y,w,h,z}] floating windows
+    menuOpen: false,
+    infoFull: 'SYS.CORE ........ ONLINE\nNET.LINK ........ SECURE\nPWR.CELL ........ 98.2%\nMEM.BANK ........ 41.7%\nSENSOR.ARRAY .... NOMINAL\nTHREAT.LEVEL .... NONE\nLAST.SYNC ....... 00:04:12',
+    infoShown: 0,
+    log: [
+      { who: 'user', text: '> Hey, wake up, Jarvis.' },
+      { who: 'ai', text: 'Good to see you, Sir. I am online and ready.' },
+      { who: 'user', text: "> What's the news?" },
+      { who: 'ai', text: 'Opening world news. Markets are steady, oil is up slightly, and it is shaping up to be an absolutely scorching day on Earth.' },
+    ],
+    ticker: [
+      { label: 'S&P 500', value: '7,381.1', delta: '+0.4%', up: true },
+      { label: 'NASDAQ', value: '25,838.6', delta: '+1.2%', up: true },
+      { label: 'FTSE 100', value: '10,438.7', delta: '+0.1%', up: true },
+      { label: 'GOLD', value: '4,693.7', delta: '+0.8%', up: true },
+      { label: 'OIL WTI', value: '81.2', delta: '-0.3%', up: false },
+      { label: 'BTC', value: '204,551', delta: '+2.1%', up: true },
+      { label: 'ETH', value: '9,120', delta: '-0.6%', up: false },
+    ],
+    news: [
+      { title: 'Oil edges higher as shipping reroutes around the Strait', meta: 'REUTERS · 2 HOURS AGO' },
+      { title: 'Heatwave warnings issued across southern Europe', meta: 'AP · 3 HOURS AGO' },
+      { title: 'New lithium deposit could reshape battery supply chains', meta: 'BBC · 5 HOURS AGO' },
+      { title: 'Launch window confirmed for Friday lunar cargo mission', meta: 'SPACE · 6 HOURS AGO' },
+      { title: 'Chip makers post record quarter on AI demand', meta: 'FT · 8 HOURS AGO' },
+    ],
+  };
+
+  sphereRef = React.createRef(); ringRef = React.createRef();
+  chartRef = React.createRef();
+  logRef = React.createRef(); inputRef = React.createRef();
+  raf = 0; t0 = performance.now(); level = 0;
+  wCanvas = {}; topZ = 30;
+  widgetDefs = {
+    news:   { title: 'WORLD // NEWS', w: 380, h: 300 },
+    chart:  { title: 'COMMODITIES // 1M', w: 360, h: 220 },
+    feed:   { title: 'LIVE FEED', w: 460, h: 300 },
+    clock:  { title: 'CLOCK', w: 320, h: 170 },
+    assign: { title: 'ASSIGNMENTS // DUE', w: 360, h: 300 },
+    info:   { title: 'SYSTEM // INFO', w: 340, h: 260 },
+    map:    { title: 'TACTICAL // MAP', w: 520, h: 360 },
+  };
+  tiltEls = {}; dragging = false;
+  hexStr = Array.from({ length: 40 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0').toUpperCase()).join(' ');
+  pts = Array.from({ length: 130 }, () => {
+    const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(1 - u * u);
+    return { x: r * Math.cos(th), y: r * Math.sin(th), z: u, s: .5 + Math.random() * 1.3 };
+  });
+  chartData = Array.from({ length: 42 }, (_, i) =>
+    0.5 + Math.sin(i * .4) * .18 + Math.sin(i * 1.7) * .1 + (Math.random() - .5) * .12);
+
+  componentDidMount() {
+    this.clockIv = setInterval(() => this.setState({ now: new Date() }), 1000);
+    const loop = () => { this.draw(); this.raf = requestAnimationFrame(loop); };
+    this.raf = requestAnimationFrame(loop);
+
+    // ── pywebview bridge ─────────────────────────────
+    // Python side: window.evaluate_js("jarvis.setMode('dash')") etc.
+    window.jarvis = {
+      setMode: (m) => this.setState({ mode: m }),                    // 'ambient'|'core'|'dash'
+      setState: (v) => this.setState({ voice: v }),                  // 'idle'|'listening'|'thinking'|'speaking'
+      say: (text) => this.push('ai', text),                          // assistant message
+      user: (text) => this.push('user', '> ' + text),                // user transcript
+      setTicker: (arr) => this.setState({ ticker: arr }),            // [{label,value,delta,up}]
+      setNews: (arr) => this.setState({ news: arr }),                // [{title,meta}]
+      clearLog: () => this.setState({ log: [] }),
+      openWidget: (type, geo) => this.openWidget(type, geo),          // 'news'|'chart'|'feed'|'clock', {x,y,w,h}?
+      closeWidget: (type) => this.closeWidget(type),
+      // voice-parity controls: everything the mouse does, callable from Python
+      moveWidget: (type, pos) => this.updateWidget(type, pos),        // {x,y} px, or corner names below
+      resizeWidget: (type, factor) => {                               // 1.5 = bigger, 0.7 = smaller
+        const w = this.state.widgets.find(w => w.type === type); if (!w) return;
+        this.updateWidget(type, { w: Math.max(220, Math.round(w.w * factor)), h: Math.max(120, Math.round(w.h * factor)) });
+      },
+      snapWidget: (type, corner) => {                                 // 'top-left'|'top-right'|'bottom-left'|'bottom-right'
+        const w = this.state.widgets.find(w => w.type === type); if (!w) return;
+        const W = window.innerWidth, H = window.innerHeight, m = 24;
+        this.updateWidget(type, {
+          x: corner.includes('left') ? m : W - w.w - m,
+          y: corner.includes('top') ? m + 40 : H - w.h - m - 70,
+        });
+      },
+      closeAllWidgets: () => Object.keys(this.widgetDefs).forEach(t => this.closeWidget(t)),
+      setInfo: (text) => { this.setState({ infoFull: text }); this.startDecode(); },  // info panel readout
+    };
+    // Python receives input via window.pywebview.api.on_command(text) if defined.
+  }
+  componentWillUnmount() { clearInterval(this.clockIv); clearInterval(this.decodeIv); cancelAnimationFrame(this.raf); }
+  componentDidUpdate() { const el = this.logRef.current; if (el) el.scrollTop = el.scrollHeight; }
+
+  push(who, text) { this.setState(s => ({ log: [...s.log.slice(-60), { who, text }] })); }
+
+  onInputKey = (e) => {
+    if (e.key !== 'Enter') return;
+    const v = e.target.value.trim(); if (!v) return;
+    e.target.value = '';
+    this.push('user', '> ' + v);
+    const api = window.pywebview && window.pywebview.api;
+    if (api && api.on_command) api.on_command(v);
+    else { // demo echo when no backend attached
+      this.setState({ voice: 'thinking' });
+      setTimeout(() => { this.setState({ voice: 'speaking' }); this.push('ai', 'Backend not connected — this is a local echo. You said: "' + v + '"'); }, 900);
+      setTimeout(() => this.setState({ voice: 'idle' }), 2600);
+    }
+  };
+
+  // ─── widgets ───────────────────────────────────────
+  openWidget(type, geo = {}) {
+    if (!this.widgetDefs[type]) return;
+    if (type === 'info') this.startDecode();
+    this.setState(s => {
+      if (s.widgets.some(w => w.type === type)) return { menuOpen: false };
+      const d = this.widgetDefs[type];
+      const n = s.widgets.length;
+      return {
+        menuOpen: false,
+        widgets: [...s.widgets, {
+          type,
+          x: geo.x ?? 60 + n * 36, y: geo.y ?? 70 + n * 36,
+          w: geo.w ?? d.w, h: geo.h ?? d.h, z: ++this.topZ,
+        }],
+      };
+    });
+  }
+  closeWidget(type) {
+    const w = this.state.widgets.find(x => x.type === type);
+    if (!w || w.closing) return;
+    // collapse toward the ring's current position
+    const W = window.innerWidth, H = window.innerHeight;
+    const [rx, ry] = this.state.mode === 'dash' ? [W - 218, H - 210] : [W / 2, H / 2];
+    this.updateWidget(type, { closing: true, cx: rx - (w.x + w.w / 2), cy: ry - (w.y + w.h / 2) });
+    setTimeout(() => this.setState(s => ({ widgets: s.widgets.filter(x => x.type !== type) })), 480);
+  }
+  startDecode() {
+    clearInterval(this.decodeIv);
+    this.setState({ infoShown: 0 });
+    this.decodeIv = setInterval(() => {
+      this.setState(s => {
+        if (s.infoShown >= s.infoFull.length) { clearInterval(this.decodeIv); return null; }
+        return { infoShown: s.infoShown + 3 };
+      });
+    }, 24);
+  }
+  updateWidget(type, patch) {
+    this.setState(s => ({ widgets: s.widgets.map(w => w.type === type ? { ...w, ...patch } : w) }));
+  }
+  startDrag(type, e, resize) {
+    e.preventDefault(); e.stopPropagation();
+    const w0 = this.state.widgets.find(w => w.type === type); if (!w0) return;
+    this.updateWidget(type, { z: ++this.topZ });
+    const sx = e.clientX, sy = e.clientY;
+    const move = (ev) => {
+      const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      if (resize) this.updateWidget(type, { w: Math.max(220, w0.w + dx), h: Math.max(120, w0.h + dy) });
+      else this.updateWidget(type, { x: Math.max(0, w0.x + dx), y: Math.max(0, w0.y + dy) });
+    };
+    this.dragging = true;
+    const tEl = this.tiltEls[type]; if (tEl) tEl.style.transform = '';
+    const up = () => { this.dragging = false; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  cycleState = () => {
+    const order = ['idle', 'listening', 'thinking', 'speaking'];
+    this.setState(s => ({ voice: order[(order.indexOf(s.voice) + 1) % 4] }));
+  };
+
+  // ─── drawing ───────────────────────────────────────
+  fit(cv) {
+    const dpr = window.devicePixelRatio || 1;
+    const r = cv.getBoundingClientRect();
+    if (cv.width !== Math.round(r.width * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
+    return [r.width, r.height, dpr];
+  }
+
+  drawRing(cv, t, scale) {
+    const [w, h, dpr] = this.fit(cv);
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const cx = w / 2, cy = h / 2;
+    const { voice } = this.state;
+    const target = voice === 'speaking' ? .5 + .45 * Math.abs(Math.sin(t * 6.4) * Math.sin(t * 2.1))
+      : voice === 'listening' ? .22 + .1 * Math.sin(t * 3)
+      : voice === 'thinking' ? .3 + .08 * Math.sin(t * 8) : .08;
+    this.level += (target - this.level) * .1;
+    const lv = this.level;
+    const R = Math.min(w, h) / 2 * (0.62 + lv * 0.06);
+
+    // outer soft glow
+    let g = ctx.createRadialGradient(cx, cy, R * .6, cx, cy, R * 1.55);
+    g.addColorStop(0, 'rgba(40,120,255,0)');
+    g.addColorStop(.55, `rgba(50,140,255,${.14 + lv * .2})`);
+    g.addColorStop(1, 'rgba(40,120,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(cx, cy, R * 1.55, 0, 7); ctx.fill();
+
+    // main ring — layered strokes for neon depth
+    const rot = t * (voice === 'thinking' ? 2.6 : .7);
+    const layers = [
+      [R, 7 * scale, `rgba(70,150,255,${.28 + lv * .25})`, 0, Math.PI * 2],
+      [R, 3.2 * scale, `rgba(120,190,255,${.75 + lv * .25})`, 0, Math.PI * 2],
+      [R, 1.4 * scale, `rgba(225,242,255,.95)`, rot, rot + Math.PI * 1.35],
+      [R * 1.09, 1 * scale, 'rgba(140,200,255,.35)', -rot * .6, -rot * .6 + Math.PI * .9],
+      [R * .9, 1 * scale, 'rgba(140,200,255,.28)', rot * 1.3 + 2, rot * 1.3 + 2 + Math.PI * .6],
+    ];
+    for (const [r, lw, c, a0, a1] of layers) {
+      ctx.lineWidth = lw; ctx.strokeStyle = c; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
+    }
+    // tick sparks
+    for (let i = 0; i < 4; i++) {
+      const a = rot * 1.8 + i * Math.PI / 2;
+      ctx.fillStyle = `rgba(200,230,255,${.5 + .5 * Math.sin(t * 3 + i)})`;
+      ctx.fillRect(cx + Math.cos(a) * R * 1.18 - 1, cy + Math.sin(a) * R * 1.18 - 1, 2, 2);
+    }
+    // crosshair dashes
+    ctx.strokeStyle = 'rgba(140,200,255,.3)'; ctx.lineWidth = 1;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + dx * R * 1.38, cy + dy * R * 1.38);
+      ctx.lineTo(cx + dx * (R * 1.38 + 8), cy + dy * (R * 1.38 + 8));
+      ctx.stroke();
+    }
+  }
+
+  draw() {
+    const t = (performance.now() - this.t0) / 1000;
+    const { mode } = this.state;
+
+    if (mode !== 'ambient' && this.ringRef.current) this.drawRing(this.ringRef.current, t, 1);
+
+    if (mode === 'ambient' && this.sphereRef.current) {
+      const cv = this.sphereRef.current;
+      const [w, h, dpr] = this.fit(cv);
+      const ctx = cv.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const cx = w / 2, cy = h / 2, R = Math.min(w, h) * .3;
+      const rot = t * .25;
+      // glow
+      let g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.6);
+      g.addColorStop(0, 'rgba(50,130,255,.16)');
+      g.addColorStop(.7, 'rgba(40,110,230,.07)');
+      g.addColorStop(1, 'rgba(40,110,230,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 1.6, 0, 7); ctx.fill();
+      // particle sphere with wobble
+      for (const p of this.pts) {
+        const x1 = p.x * Math.cos(rot) - p.z * Math.sin(rot);
+        const z1 = p.x * Math.sin(rot) + p.z * Math.cos(rot);
+        const wob = 1 + .06 * Math.sin(t * 1.4 + p.y * 5 + p.x * 3);
+        const px = cx + x1 * R * wob, py = cy + p.y * R * wob;
+        const depth = (z1 + 1) / 2;
+        ctx.fillStyle = `rgba(${140 + depth * 90},${190 + depth * 50},255,${.15 + depth * .7})`;
+        ctx.beginPath(); ctx.arc(px, py, p.s * (0.6 + depth * .8), 0, 7); ctx.fill();
+      }
+      // rim
+      ctx.strokeStyle = 'rgba(90,160,255,.35)'; ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i <= 64; i++) {
+        const a = (i / 64) * Math.PI * 2;
+        const rr = R * (1 + .05 * Math.sin(a * 5 + t * 1.2) + .03 * Math.sin(a * 9 - t));
+        const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.closePath(); ctx.stroke();
+    }
+
+    const chartCanvases = [];
+    if (mode === 'dash' && this.chartRef.current) chartCanvases.push(this.chartRef.current);
+    if (this.wCanvas.chart && this.wCanvas.chart.isConnected) chartCanvases.push(this.wCanvas.chart);
+    for (const cv of chartCanvases) {
+      const [w, h, dpr] = this.fit(cv);
+      const ctx = cv.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const pad = 10, d = this.chartData;
+      const X = (i) => pad + (i / (d.length - 1)) * (w - pad * 2);
+      const Y = (v) => h - pad - v * (h - pad * 2);
+      // animated blueprint grid (drifting verticals + static horizontals)
+      ctx.strokeStyle = 'rgba(90,150,255,.08)'; ctx.lineWidth = 1;
+      const gsp = 26, off = gsp - ((t * 7) % gsp);
+      for (let gx = off; gx < w; gx += gsp) {
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
+      }
+      for (let gy = h - pad; gy > 0; gy -= 18) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+      }
+      // area
+      ctx.beginPath(); ctx.moveTo(X(0), Y(d[0]));
+      d.forEach((v, i) => ctx.lineTo(X(i), Y(v)));
+      ctx.lineTo(X(d.length - 1), h); ctx.lineTo(X(0), h); ctx.closePath();
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, 'rgba(70,150,255,.3)'); g.addColorStop(1, 'rgba(70,150,255,0)');
+      ctx.fillStyle = g; ctx.fill();
+      // glow under-stroke, then crisp line
+      ctx.beginPath(); ctx.moveTo(X(0), Y(d[0]));
+      d.forEach((v, i) => ctx.lineTo(X(i), Y(v)));
+      ctx.strokeStyle = 'rgba(100,180,255,.18)'; ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.strokeStyle = 'rgba(140,200,255,.9)'; ctx.lineWidth = 1.6; ctx.stroke();
+      // scan dot
+      const i = (t * 6) % (d.length - 1), i0 = Math.floor(i);
+      const v = d[i0] + (d[i0 + 1] - d[i0]) * (i - i0);
+      ctx.fillStyle = '#eaf4ff';
+      ctx.beginPath(); ctx.arc(X(i), Y(v), 2.5, 0, 7); ctx.fill();
+    }
+  }
+
+  // ─── render ────────────────────────────────────────
+  renderVals() {
+    const { mode, voice, now, log, ticker, news, widgets, menuOpen } = this.state;
+    const pad = (x) => String(x).padStart(2, '0');
+    const days = ['SUNDAY','MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY'];
+    const months = ['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
+    const stateLabels = { idle: 'STANDBY', listening: 'LISTENING', thinking: 'PROCESSING', speaking: 'SPEAKING' };
+    const go = (m) => () => this.setState({ mode: m });
+    const dockDef = [
+      { m: 'core', glyph: '◉', name: 'Core' },
+      { m: 'ambient', glyph: '☾', name: 'Ambient' },
+      { m: 'dash', glyph: '▤', name: 'Dashboard' },
+    ];
+    return {
+      isAmbient: mode === 'ambient', isCore: mode === 'core', isDash: mode === 'dash',
+      sphereRef: this.sphereRef, ringRef: this.ringRef,
+      chartRef: this.chartRef, logRef: this.logRef, inputRef: this.inputRef,
+      // ring flies: center (core) → bottom-right corner, shrunk (dash) → hidden (ambient)
+      ringTransform: mode === 'dash'
+        ? `translate(calc(50vw - 218px), calc(50vh - 210px)) scale(.32)`
+        : 'translate(0px, 0px) scale(1)',
+      ringOpacity: mode === 'ambient' ? 0 : 1,
+      ringPE: mode === 'ambient' ? 'none' : 'auto',
+      clockHM: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+      clockDate: `${days[now.getDay()]} ${now.getDate()} ${months[now.getMonth()]}`,
+      stateLabel: stateLabels[voice],
+      stateColor: voice === 'idle' ? 'rgba(190,215,240,.45)' : '#7cc2ff',
+      cycleState: this.cycleState,
+      onInputKey: this.onInputKey,
+      chartDelta: '+1.47%',
+      ticker: ticker.map(x => ({ ...x, deltaColor: x.up ? '#4dd08a' : '#ff6b6b' })),
+      news: news.map((n, i) => ({ ...n, delay: (i * .08) + 's' })),
+      log: log.map(m => ({ text: m.text, color: m.who === 'user' ? 'rgba(160,190,220,.75)' : '#cfe6fb' })),
+      // floating widgets
+      widgets: widgets.map((w, i) => ({
+        title: this.widgetDefs[w.type].title,
+        left: w.x + 'px', top: w.y + 'px', width: w.w + 'px', height: w.h + 'px', z: w.z,
+        isNews: w.type === 'news', isChart: w.type === 'chart',
+        isFeed: w.type === 'feed', isClock: w.type === 'clock',
+        isAssign: w.type === 'assign', isInfo: w.type === 'info', isMap: w.type === 'map',
+        xform: w.closing ? `translate(${w.cx}px, ${w.cy}px) scale(.04)` : 'none',
+        xop: w.closing ? 0 : 1,
+        xtrans: w.closing ? 'transform .45s cubic-bezier(.6,.05,.4,1), opacity .38s ease' : 'none',
+        scanDelay: (i * 1.7) + 's',
+        tiltRef: (el) => { this.tiltEls[w.type] = el; },
+        tiltMove: (e) => {
+          if (this.dragging || w.closing) return;
+          const el = this.tiltEls[w.type]; if (!el) return;
+          const r = el.getBoundingClientRect();
+          const rx = ((e.clientY - r.top) / r.height - .5) * -5;
+          const ry = ((e.clientX - r.left) / r.width - .5) * 5;
+          el.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+        },
+        tiltLeave: () => { const el = this.tiltEls[w.type]; if (el) el.style.transform = ''; },
+        canvasRef: (el) => { this.wCanvas[w.type] = el; },
+        drag: (e) => this.startDrag(w.type, e, false),
+        resize: (e) => this.startDrag(w.type, e, true),
+        focus: () => this.updateWidget(w.type, { z: ++this.topZ }),
+        close: () => this.closeWidget(w.type),
+        stop: (e) => e.stopPropagation(),
+      })),
+      hexStr: this.hexStr,
+      secRot: `rotate(${now.getSeconds() * 6}deg)`,
+      secStr: String(now.getSeconds()).padStart(2, '0'),
+      assigns: [
+        { name: 'Unit 5 Assignment', due: 'DUE JUL 12', badge: 'TOMORROW', urgent: true },
+        { name: 'Unit 6 Assignment', due: 'DUE JUL 14', badge: 'IN 3 DAYS', urgent: false },
+        { name: 'Reading Response 8', due: 'DUE JUL 17', badge: 'IN 6 DAYS', urgent: false },
+        { name: 'Final Project Proposal', due: 'DUE JUL 21', badge: 'IN 10 DAYS', urgent: false },
+      ].map((a, i) => ({
+        ...a, delay: (i * .07) + 's',
+        bar: a.urgent ? '#ffb347' : 'rgba(120,180,255,.4)',
+        bg: a.urgent ? 'rgba(255,179,71,.05)' : 'rgba(70,150,255,.04)',
+        badgeColor: a.urgent ? '#ffb347' : 'rgba(190,215,240,.55)',
+        badgeBorder: a.urgent ? 'rgba(255,179,71,.4)' : 'rgba(190,215,240,.18)',
+      })),
+      infoText: this.state.infoShown >= this.state.infoFull.length
+        ? this.state.infoFull
+        : this.state.infoFull.slice(0, this.state.infoShown)
+          + Array.from({ length: 5 }, () => '0123456789ABCDEF'[Math.floor(Math.random() * 16)]).join(''),
+      menuOpen,
+      toggleMenu: () => this.setState(s => ({ menuOpen: !s.menuOpen })),
+      menuBorder: menuOpen ? 'rgba(140,200,255,.6)' : 'rgba(120,180,255,.15)',
+      menuBg: menuOpen ? 'rgba(70,150,255,.18)' : 'transparent',
+      menuFg: menuOpen ? '#eaf4ff' : 'rgba(180,205,230,.55)',
+      widgetMenu: Object.keys(this.widgetDefs).map(type => {
+        const open = widgets.some(w => w.type === type);
+        return {
+          name: this.widgetDefs[type].title,
+          mark: open ? '●' : '○',
+          color: open ? '#7cc2ff' : 'rgba(180,205,230,.6)',
+          toggle: () => open ? this.closeWidget(type) : this.openWidget(type),
+        };
+      }),
+      dock: dockDef.map(d => ({
+        name: d.name, glyph: d.glyph, go: go(d.m),
+        border: mode === d.m ? 'rgba(140,200,255,.6)' : 'rgba(120,180,255,.15)',
+        bg: mode === d.m ? 'rgba(70,150,255,.18)' : 'transparent',
+        fg: mode === d.m ? '#eaf4ff' : 'rgba(180,205,230,.55)',
+      })),
+    };
+  }
+}
+</script>
+</body>
+</html>

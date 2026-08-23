@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  html,body{margin:0;padding:0;background:#04070d;overflow:hidden}
+  body{--ac:#00E5FF;--ac35:rgba(0,229,255,.35);--ac15:rgba(0,229,255,.15);--ac08:rgba(0,229,255,.08)}
+  a{color:#00E5FF;text-decoration:none}
+  a:hover{color:#9ff3ff}
+  ::selection{background:rgba(0,229,255,.3);color:#eafcff}
+  @keyframes jv-blink{0%,100%{opacity:1}50%{opacity:.25}}
+  @keyframes jv-scan{0%{transform:translateY(-100%)}100%{transform:translateY(100vh)}}
+  ::-webkit-scrollbar{width:6px}
+  ::-webkit-scrollbar-thumb{background:rgba(0,229,255,.2);border-radius:3px}
+  ::-webkit-scrollbar-track{background:transparent}
+</style>
+</helmet>
+
+<div ref="{{ rootRef }}" style="position:fixed; inset:0; background:radial-gradient(ellipse 80% 60% at 50% 42%, #081220 0%, #04070d 70%); color:#c9e8f2; font-family:'Share Tech Mono', Consolas, monospace; overflow:hidden; user-select:none">
+
+  <!-- grid backdrop -->
+  <div style="position:absolute; inset:0; background-image:linear-gradient(var(--ac08) 1px, transparent 1px), linear-gradient(90deg, var(--ac08) 1px, transparent 1px); background-size:48px 48px; mask-image:radial-gradient(ellipse 70% 60% at 50% 45%, black 0%, transparent 80%); pointer-events:none"></div>
+
+  <!-- scanlines -->
+  <sc-if value="{{ scanlinesOn }}" hint-placeholder-val="{{ true }}">
+    <div style="position:absolute; inset:0; background:repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0px, rgba(0,0,0,.18) 1px, transparent 1px, transparent 3px); pointer-events:none; z-index:40"></div>
+    <div style="position:absolute; left:0; right:0; height:120px; background:linear-gradient(180deg, transparent, var(--ac08), transparent); animation:jv-scan 9s linear infinite; pointer-events:none; z-index:40"></div>
+  </sc-if>
+
+  <!-- corner brackets -->
+  <div style="position:absolute; top:14px; left:14px; width:26px; height:26px; border-top:1px solid var(--ac35); border-left:1px solid var(--ac35)"></div>
+  <div style="position:absolute; top:14px; right:14px; width:26px; height:26px; border-top:1px solid var(--ac35); border-right:1px solid var(--ac35)"></div>
+  <div style="position:absolute; bottom:14px; left:14px; width:26px; height:26px; border-bottom:1px solid var(--ac35); border-left:1px solid var(--ac35)"></div>
+  <div style="position:absolute; bottom:14px; right:14px; width:26px; height:26px; border-bottom:1px solid var(--ac35); border-right:1px solid var(--ac35)"></div>
+
+  <div style="position:absolute; inset:0; display:grid; grid-template-rows:64px 1fr 170px; padding:clamp(12px,2vw,34px); padding-top:clamp(12px,2vh,22px); padding-bottom:clamp(12px,2vh,22px); box-sizing:border-box; gap:8px">
+
+    <!-- ══ HEADER ══ -->
+    <header style="display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--ac15); padding-bottom:12px" data-screen-label="Header">
+      <div style="display:flex; align-items:baseline; gap:14px; flex:1 1 0; min-width:0">
+        <div style="font-family:'Rajdhani',sans-serif; font-weight:700; font-size:26px; letter-spacing:.42em; color:#eafcff; text-shadow:0 0 18px var(--ac35)">J.A.R.V.I.S</div>
+        <div style="font-size:11px; color:rgba(201,232,242,.45); letter-spacing:.2em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0">PERSONAL ASSISTANT INTERFACE — v2.0</div>
+      </div>
+      <div style="display:flex; align-items:center; gap:10px; border:1px solid {{ stateBorder }}; padding:7px 16px; background:{{ stateBg }}; box-shadow:0 0 22px {{ stateGlow }}; flex:0 0 auto">
+        <div style="width:8px; height:8px; border-radius:50%; background:{{ stateColor }}; box-shadow:0 0 8px {{ stateColor }}; animation:jv-blink 1.6s ease-in-out infinite"></div>
+        <div style="font-size:13px; letter-spacing:.34em; color:{{ stateColor }}">{{ stateLabel }}</div>
+      </div>
+      <div style="display:flex; align-items:baseline; justify-content:flex-end; gap:16px; text-align:right; flex:1 1 0; min-width:0">
+        <div style="font-size:11px; color:rgba(201,232,242,.45); letter-spacing:.18em">{{ dateStr }}</div>
+        <div style="font-size:22px; color:#eafcff; letter-spacing:.14em; text-shadow:0 0 12px var(--ac35)">{{ timeStr }}</div>
+      </div>
+    </header>
+
+    <!-- ══ MAIN ══ -->
+    <main style="display:grid; grid-template-columns:minmax(200px,330px) minmax(0,1fr) minmax(200px,330px); gap:clamp(12px,1.5vw,26px); min-height:0; align-items:stretch">
+
+      <!-- LEFT: assignments -->
+      <section style="display:flex; flex-direction:column; gap:14px; min-height:0" data-screen-label="Assignments">
+        <div style="border:1px solid var(--ac15); background:rgba(6,16,28,.55); backdrop-filter:blur(8px); display:flex; flex-direction:column; min-height:0; flex:1">
+          <div style="display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--ac15)">
+            <div style="font-size:12px; letter-spacing:.3em; color:var(--ac)">ASSIGNMENTS DUE</div>
+            <div style="font-size:10px; color:rgba(201,232,242,.35)">◤ {{ assignmentCount }}</div>
+          </div>
+          <div style="overflow-y:auto; padding:8px 0; flex:1">
+            <sc-for list="{{ assignments }}" as="a" hint-placeholder-count="4">
+              <div style="display:flex; align-items:center; gap:12px; padding:11px 16px; border-left:2px solid {{ a.barColor }}; margin:4px 10px; background:{{ a.rowBg }}">
+                <div style="flex:1; min-width:0">
+                  <div style="font-size:13px; color:#dff5fb; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">{{ a.name }}</div>
+                  <div style="font-size:10px; color:rgba(201,232,242,.4); letter-spacing:.12em; margin-top:3px">{{ a.dateStr }}</div>
+                </div>
+                <div style="font-size:10px; letter-spacing:.14em; color:{{ a.badgeColor }}; border:1px solid {{ a.badgeBorder }}; padding:3px 8px; white-space:nowrap">{{ a.badge }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+        <div style="border:1px solid var(--ac15); background:rgba(6,16,28,.55); padding:12px 16px">
+          <div style="font-size:11px; letter-spacing:.3em; color:rgba(201,232,242,.4); margin-bottom:10px">SYSTEM</div>
+          <div style="display:flex; flex-direction:column; gap:8px">
+            <sc-for list="{{ sysRows }}" as="s" hint-placeholder-count="3">
+              <div style="display:flex; align-items:center; gap:10px">
+                <div style="font-size:10px; color:rgba(201,232,242,.45); width:44px; letter-spacing:.1em">{{ s.label }}</div>
+                <div style="flex:1; height:4px; background:rgba(0,229,255,.08)">
+                  <div style="height:100%; width:{{ s.pct }}; background:linear-gradient(90deg, var(--ac35), var(--ac)); box-shadow:0 0 6px var(--ac35)"></div>
+                </div>
+                <div style="font-size:10px; color:var(--ac); width:34px; text-align:right">{{ s.pct }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </section>
+
+      <!-- CENTER: AI core -->
+      <section style="display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:0; position:relative" data-screen-label="AI Core">
+        <canvas ref="{{ orbRef }}" style="width:min(46vh,440px); height:min(46vh,440px); cursor:pointer" onClick="{{ toggleWake }}"></canvas>
+        <div style="font-size:14px; letter-spacing:.3em; color:{{ stateColor }}; margin-top:6px; text-shadow:0 0 14px {{ stateGlow }}; text-align:center; min-height:20px">{{ coreCaption }}</div>
+        <div style="font-size:10px; letter-spacing:.2em; color:rgba(201,232,242,.35); margin-top:8px; text-align:center">{{ coreHint }}</div>
+      </section>
+
+      <!-- RIGHT: calendar + inbox -->
+      <section style="display:flex; flex-direction:column; gap:14px; min-height:0" data-screen-label="Calendar and Inbox">
+        <div style="border:1px solid var(--ac15); background:rgba(6,16,28,.55); backdrop-filter:blur(8px); flex:1; display:flex; flex-direction:column; min-height:0">
+          <div style="display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--ac15)">
+            <div style="font-size:12px; letter-spacing:.3em; color:var(--ac)">CALENDAR — TODAY</div>
+            <div style="font-size:10px; color:rgba(201,232,242,.35)">◤ {{ eventCount }}</div>
+          </div>
+          <div style="overflow-y:auto; padding:8px 0; flex:1">
+            <sc-for list="{{ events }}" as="e" hint-placeholder-count="3">
+              <div style="display:flex; gap:14px; padding:10px 16px; margin:4px 10px; background:rgba(0,229,255,.03); border-left:2px solid var(--ac35)">
+                <div style="font-size:12px; color:var(--ac); white-space:nowrap; letter-spacing:.06em">{{ e.time }}</div>
+                <div style="font-size:13px; color:#dff5fb; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">{{ e.title }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+        <div style="border:1px solid var(--ac15); background:rgba(6,16,28,.55); backdrop-filter:blur(8px); flex:1; display:flex; flex-direction:column; min-height:0">
+          <div style="display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--ac15)">
+            <div style="font-size:12px; letter-spacing:.3em; color:var(--ac)">INBOX</div>
+            <div style="font-size:10px; color:rgba(201,232,242,.35)">◤ {{ unreadCount }} UNREAD</div>
+          </div>
+          <div style="overflow-y:auto; padding:8px 0; flex:1">
+            <sc-for list="{{ emails }}" as="m" hint-placeholder-count="3">
+              <div style="padding:9px 16px; margin:4px 10px; background:rgba(0,229,255,.03); border-left:2px solid {{ m.bar }}">
+                <div style="display:flex; justify-content:space-between; gap:10px">
+                  <div style="font-size:12px; color:#dff5fb; letter-spacing:.04em">{{ m.from }}</div>
+                  <div style="font-size:10px; color:rgba(201,232,242,.35); white-space:nowrap">{{ m.time }}</div>
+                </div>
+                <div style="font-size:11px; color:rgba(201,232,242,.55); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">{{ m.subject }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ══ FOOTER ══ -->
+    <footer style="display:grid; grid-template-columns:minmax(0,1fr) minmax(200px,330px); gap:clamp(12px,1.5vw,26px); min-height:0; border-top:1px solid var(--ac15); padding-top:14px" data-screen-label="Transcript and Controls">
+      <div style="display:flex; flex-direction:column; min-height:0; gap:8px">
+        <div style="flex:1; overflow-y:auto; display:flex; flex-direction:column; justify-content:flex-end; gap:5px; min-height:0" ref="{{ logRef }}">
+          <sc-for list="{{ log }}" as="line" hint-placeholder-count="2">
+            <div style="display:flex; gap:12px; font-size:12.5px; line-height:1.5">
+              <span style="color:{{ line.tagColor }}; letter-spacing:.14em; white-space:nowrap">{{ line.tag }}</span>
+              <span style="color:{{ line.textColor }}">{{ line.text }}</span>
+            </div>
+          </sc-for>
+        </div>
+        <canvas ref="{{ waveRef }}" style="width:100%; height:34px; display:block"></canvas>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:8px; justify-content:flex-end">
+        <div style="font-size:10px; letter-spacing:.3em; color:rgba(201,232,242,.35)">SIMULATE</div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px">
+          <button onClick="{{ toggleWake }}" style="grid-column:1 / -1; background:var(--ac15); border:1px solid var(--ac35); color:var(--ac); font-family:inherit; font-size:12px; letter-spacing:.24em; padding:10px 0; cursor:pointer" style-hover="background:var(--ac35); color:#eafcff">{{ wakeBtnLabel }}</button>
+          <button onClick="{{ demoCommand }}" style="background:rgba(0,229,255,.05); border:1px solid var(--ac15); color:#c9e8f2; font-family:inherit; font-size:11px; letter-spacing:.14em; padding:9px 0; cursor:pointer" style-hover="border-color:var(--ac35); color:#eafcff">RUN COMMAND ▸</button>
+          <button onClick="{{ demoConfirm }}" style="background:rgba(255,179,71,.05); border:1px solid rgba(255,179,71,.25); color:#ffb347; font-family:inherit; font-size:11px; letter-spacing:.14em; padding:9px 0; cursor:pointer" style-hover="border-color:rgba(255,179,71,.6); color:#ffd9a3">CONFIRM FLOW ▸</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{
+  &quot;accentColor&quot;: { &quot;editor&quot;: &quot;color&quot;, &quot;default&quot;: &quot;#00E5FF&quot;, &quot;tsType&quot;: &quot;string&quot;, &quot;options&quot;: [&quot;#00E5FF&quot;, &quot;#7A9BFF&quot;, &quot;#2EE6A8&quot;, &quot;#FF5E5E&quot;], &quot;section&quot;: &quot;Appearance&quot; },
+  &quot;scanlines&quot;: { &quot;editor&quot;: &quot;boolean&quot;, &quot;default&quot;: true, &quot;tsType&quot;: &quot;boolean&quot;, &quot;section&quot;: &quot;Appearance&quot; },
+  &quot;particles&quot;: { &quot;editor&quot;: &quot;boolean&quot;, &quot;default&quot;: true, &quot;tsType&quot;: &quot;boolean&quot;, &quot;section&quot;: &quot;Appearance&quot; }
+}">
+class Component extends DCLogic {
+  state = {
+    mode: 'SLEEPING',        // SLEEPING | LISTENING | THINKING | SPEAKING | CONFIRM
+    now: new Date(),
+    log: [
+      { role: 'sys', text: 'JARVIS core initialized. All systems nominal.' },
+      { role: 'sys', text: "Passive wake-word detection active — say 'Hey Jarvis'." },
+    ],
+    demoStep: 0,
+  };
+
+  rootRef = React.createRef();
+  orbRef = React.createRef();
+  waveRef = React.createRef();
+  logRef = React.createRef();
+  timers = [];
+  level = 0; levelT = 0; raf = 0; t0 = performance.now();
+  particles = Array.from({ length: 42 }, (_, i) => ({
+    r: 0.55 + Math.random() * 0.42,
+    a: Math.random() * Math.PI * 2,
+    sp: (0.05 + Math.random() * 0.25) * (i % 2 ? 1 : -1),
+    sz: 0.8 + Math.random() * 1.6,
+  }));
+
+  accent() { return this.props.accentColor ?? '#00E5FF'; }
+  accentRGB() {
+    const h = this.accent().replace('#', '');
+    return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)).join(',');
+  }
+
+  componentDidMount() {
+    this.applyAccent();
+    this.clockIv = setInterval(() => this.setState({ now: new Date() }), 1000);
+    const loop = () => { this.draw(); this.raf = requestAnimationFrame(loop); };
+    this.raf = requestAnimationFrame(loop);
+  }
+  componentDidUpdate() {
+    this.applyAccent();
+    const el = this.logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }
+  componentWillUnmount() {
+    clearInterval(this.clockIv);
+    cancelAnimationFrame(this.raf);
+    this.timers.forEach(clearTimeout);
+  }
+  applyAccent() {
+    const el = this.rootRef.current; if (!el) return;
+    const rgb = this.accentRGB();
+    el.style.setProperty('--ac', this.accent());
+    el.style.setProperty('--ac35', `rgba(${rgb},.35)`);
+    el.style.setProperty('--ac15', `rgba(${rgb},.15)`);
+    el.style.setProperty('--ac08', `rgba(${rgb},.07)`);
+  }
+
+  after(ms, fn) { this.timers.push(setTimeout(fn, ms)); }
+  say(role, text) {
+    this.setState(s => ({ log: [...s.log.slice(-40), { role, text }] }));
+  }
+
+  // ── interactions ──────────────────────────────
+  toggleWake = () => {
+    if (this.state.mode === 'SLEEPING') {
+      this.setState({ mode: 'THINKING' });
+      this.say('you', 'Hey Jarvis');
+      this.after(700, () => { this.setState({ mode: 'SPEAKING' }); this.say('jarvis', 'Yes?'); });
+      this.after(1900, () => this.setState(s => s.mode === 'SPEAKING' ? { mode: 'LISTENING' } : null));
+    } else {
+      this.say('you', 'Go back to sleep');
+      this.setState({ mode: 'SPEAKING' });
+      this.say('jarvis', 'Going back to sleep. Say "Hey Jarvis" when you need me.');
+      this.after(1600, () => this.setState({ mode: 'SLEEPING' }));
+    }
+  };
+
+  demoCommand = () => {
+    if (this.state.mode === 'SLEEPING') { this.toggleWake(); this.after(2200, () => this.runCmd()); }
+    else this.runCmd();
+  };
+  runCmd() {
+    const cmds = [
+      { q: "What's due this week?", a: 'Unit 5 Assignment is due tomorrow, and Unit 6 is due Monday the 14th. Nothing is overdue.' },
+      { q: 'Check my calendar', a: 'You have three events today. Next up: CS lecture at 2:00 PM, in one hour and twelve minutes.' },
+      { q: 'Open notepad', a: 'Opening Notepad — hiding the dashboard so it stays out of your way.' },
+      { q: 'Any new email?', a: 'Two unread. The most recent is from Prof. Alvarez: "Unit 5 rubric posted", 26 minutes ago.' },
+    ];
+    const c = cmds[this.state.demoStep % cmds.length];
+    this.setState(s => ({ demoStep: s.demoStep + 1, mode: 'THINKING' }));
+    this.say('you', c.q);
+    this.after(1500, () => { this.setState({ mode: 'SPEAKING' }); this.say('jarvis', c.a); });
+    this.after(4200, () => this.setState(s => s.mode === 'SPEAKING' ? { mode: 'LISTENING' } : null));
+  }
+
+  demoConfirm = () => {
+    if (this.state.mode === 'SLEEPING') { this.toggleWake(); this.after(2200, () => this.runConfirm()); return; }
+    this.runConfirm();
+  };
+  runConfirm() {
+    this.setState({ mode: 'THINKING' });
+    this.say('you', 'Delete the promo email from Coursera');
+    this.after(1400, () => {
+      this.setState({ mode: 'CONFIRM' });
+      this.say('jarvis', 'Found it — "Your July course recommendations". Move it to Trash? Say "yes" to confirm.');
+    });
+    this.after(4200, () => {
+      this.say('you', 'Yes');
+      this.setState({ mode: 'SPEAKING' });
+      this.say('jarvis', 'Done — moved to Trash. Recoverable for 30 days.');
+      this.after(2400, () => this.setState(s => s.mode === 'SPEAKING' ? { mode: 'LISTENING' } : null));
+    });
+  }
+
+  // ── canvas drawing ─────────────────────────────
+  fit(cv) {
+    const dpr = window.devicePixelRatio || 1;
+    const r = cv.getBoundingClientRect();
+    if (cv.width !== Math.round(r.width * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
+    return [r.width, r.height, dpr];
+  }
+  draw() {
+    const t = (performance.now() - this.t0) / 1000;
+    const mode = this.state.mode;
+    const rgb = this.accentRGB();
+    const sleeping = mode === 'SLEEPING';
+    const confirm = mode === 'CONFIRM';
+    const [cr, cg, cb] = confirm ? [255, 179, 71] : rgb.split(',').map(Number);
+    const C = (a) => `rgba(${cr},${cg},${cb},${a})`;
+
+    // audio-ish level
+    const target = mode === 'SPEAKING' ? 0.55 + 0.4 * Math.abs(Math.sin(t * 7) * Math.sin(t * 2.3))
+      : mode === 'LISTENING' ? 0.12 + 0.08 * Math.sin(t * 3)
+      : mode === 'THINKING' ? 0.2 : confirm ? 0.3 + 0.1 * Math.sin(t * 5) : 0.03;
+    this.level += (target - this.level) * 0.12;
+    const lv = this.level;
+
+    // ORB
+    const cv = this.orbRef.current;
+    if (cv) {
+      const [w, h, dpr] = this.fit(cv);
+      const ctx = cv.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 6;
+      const dim = sleeping ? 0.35 : 1;
+
+      // core glow
+      const coreR = R * (0.3 + lv * 0.1);
+      let g = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR * 2.1);
+      g.addColorStop(0, C(0.85 * dim));
+      g.addColorStop(0.35, C(0.32 * dim));
+      g.addColorStop(1, C(0));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, coreR * 2.1, 0, 7); ctx.fill();
+      // inner core
+      g = ctx.createRadialGradient(cx - coreR * 0.25, cy - coreR * 0.25, 0, cx, cy, coreR);
+      g.addColorStop(0, `rgba(235,255,255,${0.95 * dim})`);
+      g.addColorStop(0.5, C(0.75 * dim));
+      g.addColorStop(1, C(0.12 * dim));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, 7); ctx.fill();
+
+      // rotating segment rings
+      const ring = (r, segs, gap, width, speed, alpha) => {
+        ctx.lineWidth = width;
+        ctx.strokeStyle = C(alpha * dim);
+        const off = t * speed;
+        const seg = (Math.PI * 2) / segs;
+        for (let i = 0; i < segs; i++) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, off + i * seg, off + (i + 1) * seg - gap);
+          ctx.stroke();
+        }
+      };
+      ring(R * 0.52, 3, 0.5, 2, 0.4, 0.7);
+      ring(R * 0.66, 8, 0.18, 1, -0.25, 0.45);
+      ring(R * 0.88, 24, 0.08, 1, 0.1, 0.3);
+      // outer fine ring + ticks
+      ctx.lineWidth = 1; ctx.strokeStyle = C(0.25 * dim);
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.97, 0, 7); ctx.stroke();
+      for (let i = 0; i < 60; i++) {
+        const a = (i / 60) * Math.PI * 2;
+        const len = i % 5 === 0 ? 7 : 3;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * (R * 0.97 - len), cy + Math.sin(a) * (R * 0.97 - len));
+        ctx.lineTo(cx + Math.cos(a) * R * 0.97, cy + Math.sin(a) * R * 0.97);
+        ctx.stroke();
+      }
+
+      // radar sweep while THINKING
+      if (mode === 'THINKING') {
+        const a0 = t * 2.4;
+        g = ctx.createConicGradient ? ctx.createConicGradient(a0, cx, cy) : null;
+        if (g) {
+          g.addColorStop(0, C(0.5)); g.addColorStop(0.12, C(0)); g.addColorStop(1, C(0));
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R * 0.95, 0, 7); ctx.fill();
+        }
+        ctx.strokeStyle = C(0.8); ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a0) * R * 0.95, cy + Math.sin(a0) * R * 0.95);
+        ctx.stroke();
+      }
+
+      // particles
+      const showP = this.props.particles ?? true;
+      if (showP) {
+        for (const p of this.particles) {
+          p.a += p.sp * 0.016;
+          const pr = R * p.r;
+          const px = cx + Math.cos(p.a) * pr, py = cy + Math.sin(p.a) * pr * 0.98;
+          ctx.fillStyle = C((0.15 + 0.45 * Math.abs(Math.sin(p.a * 3 + t))) * dim);
+          ctx.beginPath(); ctx.arc(px, py, p.sz, 0, 7); ctx.fill();
+        }
+      }
+    }
+
+    // WAVEFORM
+    const wv = this.waveRef.current;
+    if (wv) {
+      const [w, h, dpr] = this.fit(wv);
+      const ctx = wv.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const n = Math.floor(w / 7);
+      for (let i = 0; i < n; i++) {
+        const x = i * 7 + 2;
+        const ph = Math.sin(i * 0.55 + t * 6) * Math.sin(i * 0.13 + t * 2.1);
+        const bh = Math.max(2, Math.abs(ph) * lv * (h - 4) * (0.6 + 0.4 * Math.sin(i * 0.031 + t)));
+        ctx.fillStyle = C(0.15 + 0.55 * (bh / h));
+        ctx.fillRect(x, h / 2 - bh / 2, 3, bh);
+      }
+    }
+  }
+
+  // ── render values ──────────────────────────────
+  renderVals() {
+    const { mode, now, log } = this.state;
+    const AMBER = '#FFB347';
+    const stateColor = mode === 'SLEEPING' ? 'rgba(201,232,242,.45)' : mode === 'CONFIRM' ? AMBER : this.accent();
+    const rgb = mode === 'CONFIRM' ? '255,179,71' : this.accentRGB();
+    const labels = {
+      SLEEPING: 'STANDBY', LISTENING: 'LISTENING', THINKING: 'PROCESSING',
+      SPEAKING: 'SPEAKING', CONFIRM: 'AWAITING CONFIRMATION',
+    };
+    const captions = {
+      SLEEPING: '— STANDBY —', LISTENING: '● LISTENING', THINKING: '◐ PROCESSING…',
+      SPEAKING: '▶ SPEAKING', CONFIRM: "⚠ SAY 'YES' TO CONFIRM",
+    };
+    const hints = {
+      SLEEPING: "SAY 'HEY JARVIS' — OR CLICK THE CORE",
+      LISTENING: 'GIVE A COMMAND — NO WAKE WORD NEEDED',
+      THINKING: 'ANALYZING REQUEST', SPEAKING: 'TAP CORE TO INTERRUPT',
+      CONFIRM: 'THIS ACTION CHANGES SOMETHING — CONFIRMATION REQUIRED',
+    };
+
+    const days = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
+    const months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+    const pad = (x) => String(x).padStart(2, '0');
+
+    const asg = [
+      { name: 'Unit 5 Assignment', due: 'JUL 10', badge: 'DUE TOMORROW', urgent: true },
+      { name: 'Unit 6 Assignment', due: 'JUL 14', badge: 'IN 5 DAYS', urgent: false },
+      { name: 'Reading Response 8', due: 'JUL 17', badge: 'IN 8 DAYS', urgent: false },
+      { name: 'Final Project Proposal', due: 'JUL 21', badge: 'IN 12 DAYS', urgent: false },
+    ].map(a => ({
+      name: a.name, dateStr: 'DUE ' + a.due, badge: a.badge,
+      barColor: a.urgent ? AMBER : `rgba(${this.accentRGB()},.35)`,
+      rowBg: a.urgent ? 'rgba(255,179,71,.06)' : `rgba(${this.accentRGB()},.03)`,
+      badgeColor: a.urgent ? AMBER : 'rgba(201,232,242,.5)',
+      badgeBorder: a.urgent ? 'rgba(255,179,71,.4)' : 'rgba(201,232,242,.18)',
+    }));
+
+    const tagColors = { you: '#eafcff', jarvis: this.accent(), sys: 'rgba(201,232,242,.35)' };
+    const tags = { you: 'YOU ▸', jarvis: 'JARVIS ▸', sys: 'SYS ▸' };
+
+    return {
+      rootRef: this.rootRef, orbRef: this.orbRef, waveRef: this.waveRef, logRef: this.logRef,
+      scanlinesOn: this.props.scanlines ?? true,
+      // header
+      stateLabel: labels[mode], stateColor,
+      stateBorder: `rgba(${rgb},.35)`, stateBg: `rgba(${rgb},.08)`, stateGlow: `rgba(${rgb},.25)`,
+      timeStr: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
+      dateStr: `${days[now.getDay()]} ${pad(now.getDate())} ${months[now.getMonth()]} ${now.getFullYear()}`,
+      // core
+      coreCaption: captions[mode], coreHint: hints[mode],
+      toggleWake: this.toggleWake, demoCommand: this.demoCommand, demoConfirm: this.demoConfirm,
+      wakeBtnLabel: mode === 'SLEEPING' ? "WAKE — 'HEY JARVIS'" : "SLEEP — 'GO BACK TO SLEEP'",
+      // panels
+      assignments: asg, assignmentCount: `${asg.length} TRACKED`,
+      events: [
+        { time: '09:00', title: 'Deep-work block — Unit 5' },
+        { time: '14:00', title: 'CS lecture — Hall B' },
+        { time: '18:30', title: 'Gym — push day' },
+      ],
+      eventCount: '3 EVENTS',
+      emails: [
+        { from: 'Prof. Alvarez', subject: 'Unit 5 rubric posted', time: '26m', bar: this.accent() },
+        { from: 'Study Group', subject: 'Re: Sunday review session — moved to 4pm', time: '1h', bar: `rgba(${this.accentRGB()},.35)` },
+        { from: 'Coursera', subject: 'Your July course recommendations', time: '3h', bar: 'rgba(201,232,242,.15)' },
+      ],
+      unreadCount: '2',
+      sysRows: [
+        { label: 'CPU', pct: '12%' }, { label: 'MEM', pct: '38%' }, { label: 'NET', pct: '64%' },
+      ],
+      // log
+      log: log.map(l => ({
+        tag: tags[l.role], text: l.text,
+        tagColor: tagColors[l.role],
+        textColor: l.role === 'jarvis' ? '#dff5fb' : l.role === 'sys' ? 'rgba(201,232,242,.4)' : 'rgba(201,232,242,.75)',
+      })),
+    };
+  }
+}
+</script>
+</body>
+</html>

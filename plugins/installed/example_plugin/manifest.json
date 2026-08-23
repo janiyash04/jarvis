@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "com.example.hello",
+  "name": "Hello Example",
+  "version": "1.0.0",
+  "description": "Demonstrates a safe structured plugin tool.",
+  "author": "JARVIS",
+  "entrypoint": "plugin:ExamplePlugin",
+  "jarvis": {
+    "minimum_version": "1.0.0",
+    "maximum_version": null
+  },
+  "python": {
+    "minimum_version": "3.10",
+    "dependencies": []
+  },
+  "permissions": [],
+  "capabilities": {
+    "tools": ["hello.say_hello"],
+    "widgets": [],
+    "events": [],
+    "background_services": []
+  },
+  "settings_schema": null
+}
