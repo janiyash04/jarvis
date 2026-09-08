@@ -11,6 +11,25 @@ from .models import AIRequest, AIResponse
 from .registry import ProviderRegistry
 
 
+def _explain_failure(errors: list[str]) -> str:
+    """Turn the internal error list into something worth saying aloud."""
+    if not errors:
+        return "I couldn't find a model able to handle that safely."
+    joined = " ".join(errors).lower()
+    if "timeout" in joined:
+        return "That took too long, so I stopped waiting on it."
+    if "unhealthy" in joined:
+        return "My language model isn't reachable at the moment."
+    if any(token in joined for token in ("quota", "resource_exhausted", "429")):
+        return "I've used up my model quota for now."
+    if "privacy" in joined or "classification" in joined:
+        return (
+            "I stopped that one: handling it would have sent private "
+            "information somewhere it isn't allowed to go."
+        )
+    return "I couldn't find a model able to handle that safely."
+
+
 class ProviderRouter:
     def __init__(
         self,
@@ -64,8 +83,12 @@ class ProviderRouter:
             if response.status is ResultStatus.SUCCESS:
                 return response
             errors.append(f"{provider.name}:{response.error_code or response.status.value}")
+        # Say what actually went wrong. "No provider could safely handle that"
+        # is accurate only when providers were *excluded*; when the one
+        # capable provider simply timed out or errored, that sentence sends
+        # the user hunting for a configuration problem that doesn't exist.
         return AIResponse(
-            text="No AI provider could safely handle that request.",
+            text=_explain_failure(errors),
             provider="none",
             model="none",
             status=ResultStatus.FAILED,

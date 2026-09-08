@@ -119,5 +119,53 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify("").kind, RequestKind.CONVERSATIONAL)
 
 
+
+class TurnTimeoutRegressionTests(unittest.TestCase):
+    """2026-09-08: a spoken confirmation blew the whole-turn timeout.
+
+    GeminiProvider.generate runs the entire model/tool loop, so the request
+    timeout bounds the turn, not the HTTP call. A tool that waits 41.8s for
+    the user to say "yes" pushed the turn past the old 60s ceiling; the
+    router abandoned its only tool-capable provider and the user heard
+    "No AI provider could safely handle that request" for a turn that was
+    simply waiting on them.
+    """
+
+    def test_default_timeout_survives_a_human_confirmation(self):
+        request = AIRequest("delete that file")
+        self.assertGreaterEqual(
+            request.timeout_seconds, 120,
+            "a turn that waits on a spoken yes/no must not be killed",
+        )
+
+    def test_a_slow_confirming_turn_completes(self):
+        class Confirming(MockProvider):
+            capabilities = ProviderCapabilities(
+                frozenset({AICapability.TEXT, AICapability.TOOLS}),
+                frozenset({ModelTier.FAST}),
+                ProviderLocation.CLOUD,
+            )
+
+            def generate(self, request):
+                time.sleep(0.5)  # stands in for the human answering
+                return super().generate(request)
+
+        router = _router(Confirming("gemini", ["Done."]))
+        response = router.generate(
+            AIRequest("write that file", requires_tools=True, timeout_seconds=5)
+        )
+        self.assertEqual(response.text, "Done.")
+
+    def test_a_timeout_is_reported_as_a_timeout_not_as_no_provider(self):
+        router = _router(SlowProvider("slow", ["late"]))
+        response = router.generate(AIRequest("hello", timeout_seconds=0.2))
+        self.assertIn("took too long", response.text.lower())
+        self.assertNotIn("no ai provider", response.text.lower())
+
+    def test_exclusion_still_reads_as_exclusion(self):
+        router = _router(TextOnlyLocal("ollama", ["hi"]))
+        response = router.generate(AIRequest("open chrome", requires_tools=True))
+        self.assertIn("couldn't find a model", response.text.lower())
+
 if __name__ == "__main__":
     unittest.main()

@@ -49,7 +49,19 @@ class AIRequest:
     required_capabilities: frozenset[AICapability] = frozenset({AICapability.TEXT})
     classification: DataClassification = DataClassification.PERSONAL
     preferred_provider: str | None = None
-    timeout_seconds: float = 60.0
+    # 2026-09-08 (log-verified regression): this bounds the WHOLE agent turn,
+    # not just the HTTP call -- GeminiProvider.generate runs the entire
+    # model/tool loop, and that loop can legitimately block on a spoken
+    # confirmation while it waits for a human to say yes or no. A 41.8s
+    # confirmation plus a few model calls blew through the old 60s ceiling,
+    # the router gave up on its only tool-capable provider, and the user
+    # heard "No AI provider could safely handle that request" for a turn that
+    # was working correctly and simply waiting on them.
+    #
+    # 300s is chosen to sit above any plausible human answer while still
+    # catching a genuinely wedged provider. The proper fix is to bound the
+    # model call itself rather than the turn; see AGENT_NOTES in loop.py.
+    timeout_seconds: float = 300.0
     metadata: dict[str, object] = field(default_factory=dict)
     # True when the request may need to perform an action. Only providers
     # that actually expose tools may serve it.
