@@ -177,7 +177,32 @@ def type_text(text: str, target_window: int = 0, interval: float = 0.02) -> str:
     """
     from desktop.runtime import get_desktop_manager
 
-    return get_desktop_manager().input.safe_type(
+    manager = get_desktop_manager()
+
+    # 2026-09-08 (diagnostic-verified): every keystroke method works, and every
+    # one of them typed into cmd.exe, because the console JARVIS was launched
+    # from still had focus. A handle for the console passes the "verified
+    # window" check while being the wrong window entirely. Refuse it.
+    try:
+        import os
+        from ui_task_runner import _CONSOLE_CLASSES
+
+        for window in manager.windows.list_windows():
+            if window.handle != target_window:
+                continue
+            if (window.class_name in _CONSOLE_CLASSES
+                    or window.process_id == os.getpid()):
+                return (
+                    f"I won't type into the terminal ('{window.title}') -- that "
+                    "is the window JARVIS is running in, not the target. Bring "
+                    "the target window to the front first, then call "
+                    "get_active_window again."
+                )
+            break
+    except Exception:
+        pass
+
+    return manager.input.safe_type(
         text,
         target_window=target_window,
         interval=interval,

@@ -77,6 +77,77 @@ def _active_window_handle():
         return None
 
 
+# Window classes of the consoles JARVIS is typically launched from. Typing
+# into one of these is almost never what a plan means -- it means the target
+# window never got focus and the keystrokes are about to land on the command
+# prompt. 2026-09-08: a standalone diagnostic proved every input method works
+# perfectly; all four of them typed straight into cmd.exe because that is
+# what was focused. The "verified handle" check was being satisfied by the
+# wrong window.
+_CONSOLE_CLASSES = {
+    "ConsoleWindowClass",              # classic cmd.exe / conhost
+    "CASCADIA_HOSTING_WINDOW_CLASS",   # Windows Terminal
+    "PseudoConsoleWindow",
+}
+
+
+def _active_window():
+    try:
+        from desktop.runtime import get_desktop_manager
+        return get_desktop_manager().windows.get_active_window()
+    except Exception:
+        return None
+
+
+def _is_console(window) -> bool:
+    if window is None:
+        return False
+    if getattr(window, "class_name", "") in _CONSOLE_CLASSES:
+        return True
+    try:
+        import os
+        return int(getattr(window, "process_id", -1)) == os.getpid()
+    except Exception:
+        return False
+
+
+def _find_window(title_contains: str):
+    """Best visible window whose title contains the text (case-insensitive).
+
+    Prefers a window that is not minimized, so 'Chrome' resolves to the one
+    you can see rather than a background instance.
+    """
+    needle = (title_contains or "").strip().lower()
+    if not needle:
+        return None
+    try:
+        from desktop.runtime import get_desktop_manager
+        windows = get_desktop_manager().windows.list_windows()
+    except Exception:
+        return None
+    matches = [w for w in windows if needle in (w.title or "").lower()]
+    if not matches:
+        return None
+    matches.sort(key=lambda w: (bool(getattr(w, "minimized", False)),
+                                not bool(getattr(w, "active", False))))
+    return matches[0]
+
+
+def _focus_window(title_contains: str) -> tuple[bool, str, int | None]:
+    """Bring a window to the foreground and confirm it actually got there."""
+    target = _find_window(title_contains)
+    if target is None:
+        return False, f"no visible window has '{title_contains}' in its title", None
+    try:
+        from desktop.runtime import get_desktop_manager
+        outcome = get_desktop_manager().windows.focus_and_verify(target.handle)
+    except Exception as exc:
+        return False, f"couldn't focus '{target.title}': {exc}", None
+    if not outcome.verified:
+        return False, f"couldn't bring '{target.title}' to the front: {outcome.message}", None
+    return True, f"focused '{target.title}'", target.handle
+
+
 def _looks_failed(message: str) -> bool:
     m = (message or "").lower()
     return any(s in m for s in (
@@ -142,12 +213,40 @@ def _run_step(step: dict) -> tuple[bool, str]:
             msg = dc.press_keys(str(step.get("keys", "")))
             return (not _looks_failed(msg)), msg
 
+        if action == "focus":
+            # Explicitly bring the target window forward before acting on it.
+            ok, detail, _handle = _focus_window(str(step.get("window_contains", "")))
+            return ok, detail
+
         if action == "type":
-            # the refactored type_text needs a VERIFIED focused window handle,
-            # so resolve it live; refuse (halt) if none can be verified.
-            handle = _active_window_handle()
+            # Optionally focus the intended window first. Without this the
+            # plan relied on a preceding click having transferred focus,
+            # which is exactly what failed on 2026-09-08.
+            wanted = str(step.get("window_contains", "")).strip()
+            if wanted:
+                ok, detail, _handle = _focus_window(wanted)
+                if not ok:
+                    return False, detail
+
+            # type_text needs a VERIFIED focused window handle, so resolve it
+            # live; refuse (halt) if none can be verified.
+            window = _active_window()
+            handle = getattr(window, "handle", None)
             if not handle:
                 return False, "couldn't verify a focused window to type into"
+
+            # The guard that matters: never type into the console JARVIS is
+            # running from. A verified handle for the wrong window is not
+            # verification, it is a well-documented way to put the answer on
+            # the command prompt.
+            if _is_console(window):
+                return False, (
+                    f"the terminal ('{window.title}') still has focus, not the "
+                    "target. Add a {\"action\":\"focus\",\"window_contains\":"
+                    "\"<window title>\"} step, or pass \"window_contains\" on "
+                    "this type step, so the right window is in front first."
+                )
+
             msg = dc.type_text(str(step.get("text", "")), target_window=handle)
             return (not _looks_failed(msg)), msg
 
@@ -202,7 +301,12 @@ def run_ui_steps(steps_json: str, goal: str = "") -> str:
         pixels; omit to click the current position), "button", "clicks".
       - "move": "x","y".   "scroll": "amount" (+up/-down).
       - "drag": "start_x","start_y","end_x","end_y".
-      - "type": "text"  (typed into the currently focused window).
+      - "focus": "window_contains" — bring the window whose title contains
+        this text to the front and confirm it is focused. USE THIS before
+        typing into a browser or app; a click does not reliably transfer
+        focus away from the terminal.
+      - "type": "text", optional "window_contains" — typed into the focused
+        window. Refuses to type into the console JARVIS runs from.
       - "press" / "hotkey": "keys" e.g. "enter" or "ctrl+s".
       - "wait": "seconds".
       - "expect_window": "contains" — a checkpoint; the focused window title must
