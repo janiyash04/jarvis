@@ -261,7 +261,7 @@ _SPECS: tuple[ToolSpec, ...] = (
           "Type text into the verified focused window.",
           parameters={"text": "string", "target_window": "integer",
                       "interval": "number"}, required=("text",),
-          permission="sensitive", verification="window_focus"),
+          permission="sensitive", verification="typed_text"),
     _acts("keyboard.press", "desktop_control", "press_keys",
           "Press a key combination.", parameters={"keys": "string"},
           required=("keys",), permission="sensitive", verification="none"),
@@ -269,7 +269,10 @@ _SPECS: tuple[ToolSpec, ...] = (
           "Execute a validated sequence of UI steps.",
           parameters={"steps_json": "string", "goal": "string"},
           required=("steps_json",), permission="sensitive",
-          verification="none", timeout_seconds=180.0),
+          # Reads the screen back afterwards to confirm the characters
+          # actually arrived. Without this the executor reported success for
+          # runs that typed nothing at all.
+          verification="typed_text", timeout_seconds=180.0),
 
     # -- clipboard ---------------------------------------------------------
     _read("clipboard.read", "tools.priority", "get_clipboard",

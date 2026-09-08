@@ -97,6 +97,7 @@ def default_authorizer(spec: ToolSpec, arguments: dict) -> AuthorizationDecision
 
 _VERIFICATION_ARG_KEYS = {
     "process": ("app_name",),
+    "typed_text": ("text",),
     "url": ("url",),
     "file": ("path",),
     "clipboard": ("text",),
@@ -104,6 +105,59 @@ _VERIFICATION_ARG_KEYS = {
     "dashboard": (),
     "window_focus": (),
 }
+
+
+def _verify_typed_text(spec: ToolSpec, arguments: dict) -> tuple[bool, dict]:
+    """Read the screen back and confirm the characters actually arrived.
+
+    Typing was the one action with no postcondition check at all, so a run
+    that produced nothing was indistinguishable from one that worked. On
+    2026-09-08 that cost five rounds of "I ran it but couldn't confirm"
+    while nothing was reaching the box. OCR is installed now, so the honest
+    check is simply to look.
+    """
+    expected = ""
+    for key in ("text", "steps_json"):
+        value = arguments.get(key)
+        if isinstance(value, str) and value.strip():
+            expected = value
+            break
+    if not expected:
+        return False, {"reason": "nothing to look for"}
+
+    # For a step plan, pull out what it intended to type.
+    if expected.strip().startswith(("[", "{")):
+        import json
+        try:
+            plan = json.loads(expected)
+        except Exception:
+            return False, {"reason": "step plan was not readable"}
+        typed = [
+            str(step.get("text", ""))
+            for step in (plan if isinstance(plan, list) else [plan])
+            if isinstance(step, dict) and step.get("action") == "type"
+        ]
+        expected = " ".join(t for t in typed if t).strip()
+        if not expected:
+            return False, {"reason": "plan contained no typing step"}
+
+    needle = expected.strip()[:40]
+    try:
+        from ocr_tools import read_screen_text
+
+        seen = str(read_screen_text() or "")
+    except Exception as exc:
+        return False, {"reason": f"screen text unavailable: {exc}"}
+
+    found = needle.lower() in seen.lower()
+    return True, {
+        "source": "ocr_readback",
+        "verified": found,
+        "message": (
+            f"found {needle!r} on screen" if found
+            else f"{needle!r} is not on screen after typing"
+        ),
+    }
 
 
 def default_verifier(
@@ -117,6 +171,9 @@ def default_verifier(
     """
     if spec.verification in ("", "none"):
         return False, {"reason": "tool declares no postcondition check"}
+
+    if spec.verification == "typed_text":
+        return _verify_typed_text(spec, arguments)
 
     try:
         from verification import VerificationKind, VerificationRequest
