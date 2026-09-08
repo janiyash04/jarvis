@@ -435,6 +435,9 @@ def render_action_summary(ledger: ExecutionLedger) -> str:
     return " ".join(fragments).strip()
 
 
+# Dotted forms that are ordinary English rather than tool ids.
+_PROSE_DOTTED = {"e.g", "i.e", "etc.al", "vs.the"}
+
 _TECHNICAL_MARKERS = (
     "raised", "traceback", "exception", "http://", "https://", "error:",
     "errno", "none type", "nonetype", "0x",
@@ -459,8 +462,14 @@ def _looks_technical(text: str) -> bool:
     lowered = text.lower()
     if any(marker in lowered for marker in _TECHNICAL_MARKERS):
         return True
-    # A dotted tool id such as 'web.show' with no spaces around it.
-    return bool(re.search(r"\b[a-z_]+\.[a-z_]{2,}\b", lowered)) and " " not in lowered[:20]
+    # A dotted tool id such as 'web.show' or 'ui.run_steps' anywhere in the
+    # sentence. The earlier version only caught one at the very start, so
+    # "ui.run_steps rejected those arguments" reached the speakers intact.
+    # Excludes ordinary prose like "e.g." and sentence-ending abbreviations.
+    for match in re.finditer(r"\b([a-z_]{2,})\.([a-z_]{2,})\b", lowered):
+        if match.group(0) not in _PROSE_DOTTED:
+            return True
+    return False
 
 
 def _pretty(tool_name: str) -> str:
