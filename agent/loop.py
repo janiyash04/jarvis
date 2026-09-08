@@ -184,7 +184,7 @@ def _send_with_retry(
     raise last if last else RuntimeError("provider call failed")
 
 
-def _execute(tool_gateway, call, ledger, attempt, cancel_event):
+def _execute(tool_gateway, call, ledger, attempt, cancel_event, grounding=()):
     """Call the gateway, passing the turn's cancel event where supported.
 
     ``_ReadOnlyGateway`` and test doubles may implement the narrower
@@ -198,6 +198,7 @@ def _execute(tool_gateway, call, ledger, attempt, cancel_event):
             ledger,
             attempt=attempt,
             cancel_event=cancel_event,
+            grounding=grounding,
         )
     except TypeError:
         return tool_gateway.execute(
@@ -302,7 +303,8 @@ def run_tool_loop(
                 continue
 
             record = _execute(
-                tool_gateway, call, ledger, seen + 1, cancel_event
+                tool_gateway, call, ledger, seen + 1, cancel_event,
+                grounding=(prompt,),
             )
 
             if spec is not None and spec.side_effect.requires_verification:

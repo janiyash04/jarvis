@@ -189,7 +189,7 @@ _SPECS: tuple[ToolSpec, ...] = (
           "Delete a file, preferring the Recycle Bin.",
           parameters={"path": "string", "permanent": "boolean"}, required=("path",),
           permission="destructive", side_effect=SideEffect.DESTRUCTIVE,
-          requires_confirmation=True, verification="file"),
+          requires_confirmation=True, verification="file_absent"),
     _read("file.search", "actions", "search_files",
           "Search for files by name.",
           parameters={"name_contains": "string", "folder": "string"}, required=("name_contains",),

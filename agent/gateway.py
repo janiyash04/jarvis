@@ -175,6 +175,23 @@ def default_verifier(
     if spec.verification == "typed_text":
         return _verify_typed_text(spec, arguments)
 
+    if spec.verification == "file_absent":
+        # A delete is verified by the file NOT being there afterwards. This
+        # is only sound because check_grounding already required the path to
+        # exist beforehand -- otherwise "absent" would happily verify the
+        # deletion of a file that never existed.
+        import os
+        path = arguments.get("path")
+        if not isinstance(path, str) or not path:
+            return False, {"reason": "no path to check"}
+        still_there = os.path.exists(path)
+        return True, {
+            "source": "filesystem",
+            "verified": not still_there,
+            "message": ("the file is still there" if still_there
+                        else "the file is no longer present"),
+        }
+
     try:
         from verification import VerificationKind, VerificationRequest
         from verification.runtime import verification_engine
@@ -218,6 +235,76 @@ def default_verifier(
         "message": outcome.message,
         "confidence": outcome.confidence,
     }
+
+
+# Argument names that identify WHAT a destructive tool acts on. These must be
+# grounded -- observed, not guessed. On 2026-09-08 the model asked to delete
+# C:\Users\User\Desktop\Untitled.txt on a machine whose user is 'janiy': a
+# plausible-looking path it made up. The delete failed (nothing there), and
+# the model then read "not found" as "already gone". The invented argument is
+# the root; refusing it at the gate removes the whole chain.
+_TARGET_ARGUMENTS = ("path", "file", "filename", "identifier", "entry_id",
+                     "reminder_id", "schedule_id", "name_or_id", "query")
+
+
+def _grounding_text(ledger: ExecutionLedger, sources) -> str:
+    """Everything the model could legitimately have learned this turn."""
+    parts: list[str] = []
+    for source in sources or ():
+        if isinstance(source, str):
+            parts.append(source)
+    for record in ledger.records():
+        if record.message:
+            parts.append(record.message)
+        for value in record.data.values():
+            parts.append(str(value))
+    return "\n".join(parts).lower()
+
+
+def _normalise_target(value: str) -> str:
+    return value.strip().lower().replace("\\\\", "\\").replace("/", "\\")
+
+
+def check_grounding(
+    spec: ToolSpec, arguments: dict, ledger: ExecutionLedger, sources
+) -> str | None:
+    """For a destructive tool, refuse targets that appeared nowhere real.
+
+    A target is grounded when it appears in the user's own words, in the
+    output of a tool that ran earlier this turn, or -- for a filesystem path
+    -- actually exists on disk. Anything else is a guess, and a destructive
+    tool must never act on a guess.
+
+    Returns a human-readable refusal, or None when the call may proceed.
+    """
+    if spec.side_effect is not SideEffect.DESTRUCTIVE:
+        return None
+
+    known = _grounding_text(ledger, sources)
+    for key in _TARGET_ARGUMENTS:
+        value = arguments.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        target = _normalise_target(value)
+        if target in known.replace("/", "\\"):
+            continue
+        # A path that genuinely exists is grounded by the disk itself.
+        if key in ("path", "file", "filename"):
+            import os
+            if os.path.exists(value):
+                continue
+            return (
+                f"I won't act on {value!r}: there's no file there, and that "
+                "path didn't come from anything I looked at this turn. List "
+                "the folder or search for the file first, then use the exact "
+                "path that comes back."
+            )
+        return (
+            f"I won't act on {value!r}: that didn't come from you or from "
+            "anything I looked at this turn. Look it up first, then use the "
+            "exact value that comes back."
+        )
+    return None
 
 
 _PY_TYPES = {
@@ -321,8 +408,13 @@ class ToolGateway:
         *,
         attempt: int = 1,
         cancel_event: threading.Event | None = None,
+        grounding=(),
     ) -> ExecutionRecord:
         """Run one tool. ``cancel_event`` scopes cancellation to this turn.
+
+        ``grounding`` is text the model could legitimately have learned from
+        this turn (the user's request); prior tool outputs are read from the
+        ledger. Destructive tools are refused targets found in neither.
 
         Cancellation is a property of a *turn*, not of the gateway, so the
         caller's event is honoured in addition to any gateway-wide one --
@@ -381,6 +473,18 @@ class ToolGateway:
                 error_code="INVALID_ARGUMENTS",
                 error_details=detail,
                 data={"expected": spec.json_schema()},
+                verification_strategy=spec.verification,
+            )
+
+        refusal = check_grounding(spec, cleaned, ledger, grounding)
+        if refusal is not None:
+            return ledger.finish(
+                record,
+                state=ActionState.DENIED,
+                message=refusal,
+                error_code="UNGROUNDED_TARGET",
+                permission_allowed=False,
+                permission_reason="target not observed this turn",
                 verification_strategy=spec.verification,
             )
 

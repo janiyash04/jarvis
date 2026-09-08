@@ -80,6 +80,42 @@ _FAMILY_TOOL_HINTS: dict[str, tuple[str, ...]] = {
     "run": ("run", "command", "execute", "script", "skill"),
 }
 
+# Outcome assertions: describing the RESULT rather than the action. "It's
+# gone" means exactly what "I deleted it" means, but has no first-person verb,
+# so the action-claim matcher never saw it. On 2026-09-08 a delete failed
+# (the path was invented), and JARVIS said "That file's already gone, sir."
+# and then "It's gone." -- twice, to a user looking at the file. Both walked
+# straight past the guard. An assertion about the world after an action is a
+# claim about that action and is judged the same way.
+_STATE_SUBJECT = (
+    r"(?:it|that|this|the (?:file|folder|window|tab|app|email|message|note|"
+    r"document|event|reminder)|(?:file|folder|window|tab|app|email)'?s?)"
+)
+_STATE_COPULA = r"(?:'s|\s+is|\s+was|\s+has been|\s+got|\s+are)"
+_STATE_ASSERTIONS: dict[str, tuple[str, ...]] = {
+    "delete": ("gone", "deleted", "removed", "in the (?:recycle )?bin",
+               "trashed", "erased", "cleared"),
+    "close": ("closed", "shut", "minimized", "minimised", "dismissed", "hidden"),
+    "open": ("open", "up", "running", "launched", "showing", "on screen"),
+    "write": ("saved", "written", "created", "updated"),
+    "send": ("sent", "delivered", "on its way", "in your outbox"),
+    "input": ("typed", "entered", "in the box", "filled in"),
+    "schedule": ("scheduled", "set", "booked", "on your calendar"),
+    "move": ("moved", "renamed", "copied"),
+}
+_STATE_PATTERNS: list[tuple[str, re.Pattern]] = [
+    (
+        family,
+        re.compile(
+            r"\b" + _STATE_SUBJECT + _STATE_COPULA +
+            r"\s+(?:all\s+|already\s+|now\s+|now all\s+)?(?:" +
+            "|".join(words) + r")\b",
+            re.IGNORECASE,
+        ),
+    )
+    for family, words in _STATE_ASSERTIONS.items()
+]
+
 # Bare completion assertions with no verb of their own.
 _BARE_DONE = re.compile(
     r"^(?:it'?s\s+|that'?s\s+|all\s+)?"
@@ -99,6 +135,12 @@ _NON_CLAIM_MARKERS = (
     "would have", "could have", "i haven't", "i have not", "i didn't",
     "i did not", "couldn't", "could not", "unable to", "wasn't able",
     "was not able", "failed to", "?", "i wasn't", "i was not",
+    # Hedges and uncertainty are not assertions. "I can't tell if it's gone"
+    # must not be read as "it's gone".
+    "can't tell", "cannot tell", "not sure", "unsure", "if it", "whether",
+    "might be", "may be", "seems", "looks like", "i think", "i believe",
+    "hopefully", "should be", "should have", "probably", "possibly",
+    "can't confirm", "cannot confirm", "not certain",
 )
 
 
@@ -178,6 +220,12 @@ def claim_families(sentence: str) -> list[str]:
     found: list[str] = []
     if _BARE_DONE.match(lowered):
         found.append("generic")
+
+    # Outcome assertions ("it's gone", "the window is closed") are claims
+    # about the action that would have produced that state.
+    for family, pattern in _STATE_PATTERNS:
+        if family not in found and pattern.search(lowered):
+            found.append(family)
 
     for family, verbs in _FAMILY_VERBS.items():
         if family in found:
