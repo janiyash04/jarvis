@@ -555,7 +555,14 @@ _ALIASES: dict[str, tuple[str, ...]] = {
                          "clock.now"),
     "system.run_command": ("shell.run", "run_command", "terminal.run",
                            "command.run"),
-    "file.read": ("read_file", "files.read"),
+    "file.read": ("read_file", "files.read", "file.open", "file.get"),
+    # 2026-09-08 production: the model called `file.list` while trying to work
+    # through assignment files. There is no such tool -- listing lives under
+    # `directory.list` -- so it failed in 0ms and the turn ran out of
+    # iterations. Same class of mistake as `web.open`.
+    "directory.list": ("file.list", "files.list", "folder.list", "dir.list",
+                       "list_directory", "directory.read", "folder.read"),
+    "file.search": ("files.search", "search_files", "file.find", "find_file"),
     "file.write": ("write_file", "files.write", "file.save"),
     "file.delete": ("delete_file", "files.delete", "file.remove"),
     "email.compose": ("email.send", "mail.send", "compose_email", "gmail.send"),
@@ -680,23 +687,44 @@ def suggest(name: str, limit: int = 3) -> list[str]:
     if not name or not isinstance(name, str):
         return []
 
-    pool = list(_BY_NAME) + list(_ALIAS_INDEX)
     lowered = name.strip().lower()
+    if not lowered:
+        return []
 
-    hits = difflib.get_close_matches(lowered, pool, n=limit * 2, cutoff=0.6)
+    def split(value: str) -> tuple[str, str]:
+        head, _, tail = value.rpartition(".")
+        return (head or value), (tail or value)
 
-    tail = lowered.rsplit(".", 1)[-1]
-    if tail and tail != lowered:
-        for candidate in _BY_NAME:
-            if candidate.rsplit(".", 1)[-1] == tail and candidate not in hits:
-                hits.append(candidate)
+    query_head, query_tail = split(lowered)
+
+    def ratio(a: str, b: str) -> float:
+        return difflib.SequenceMatcher(None, a, b).ratio()
+
+    scored: list[tuple[float, str]] = []
+    for candidate in list(_BY_NAME) + list(_ALIAS_INDEX):
+        cand_head, cand_tail = split(candidate)
+        score = ratio(lowered, candidate)
+        if cand_tail == query_tail:
+            # A shared verb ('list') only counts when the subject is also
+            # related. Without this, 'file.list' suggested 'email.list' and
+            # 'skill.list' -- same verb, unrelated thing.
+            score += 0.35 * ratio(query_head, cand_head)
+        if cand_head == query_head:
+            score += 0.25
+        scored.append((score, candidate))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
 
     canonical_hits: list[str] = []
-    for hit in hits:
+    for score, hit in scored:
+        if score < 0.45:
+            break
         real = _ALIAS_INDEX.get(hit, hit)
         if real in _BY_NAME and real not in canonical_hits:
             canonical_hits.append(real)
-    return canonical_hits[:limit]
+        if len(canonical_hits) >= limit:
+            break
+    return canonical_hits
 
 
 def names() -> tuple[str, ...]:

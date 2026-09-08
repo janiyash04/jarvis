@@ -216,3 +216,29 @@ class CascadePreventionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProductionGapTests(unittest.TestCase):
+    """Names the model reached for on 2026-09-08 that still had no home."""
+
+    def test_file_list_resolves_to_directory_list(self):
+        # Logged: the model called file.list while working through assignment
+        # files; it failed in 0ms and the turn ran out of iterations.
+        _spec, canonical = catalog.resolve("file.list")
+        self.assertEqual(canonical, "directory.list")
+
+    def test_listing_synonyms_all_resolve(self):
+        for guess in ("files.list", "folder.list", "dir.list",
+                      "list_directory"):
+            _spec, canonical = catalog.resolve(guess)
+            self.assertEqual(canonical, "directory.list", guess)
+
+    def test_suggestions_prefer_a_related_subject_not_just_a_shared_verb(self):
+        # Before: file.list suggested email.list and skill.list -- same verb,
+        # unrelated thing, useless as a correction.
+        hits = catalog.suggest("file.lst")
+        self.assertEqual(hits[0], "directory.list")
+        self.assertNotIn("email.list", hits)
+
+    def test_screen_text_finds_the_ocr_tool(self):
+        self.assertEqual(catalog.suggest("screen.text")[0], "screen.read_text")
