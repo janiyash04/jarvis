@@ -46,6 +46,12 @@ class ToolSpec:
     idempotent: bool = True
     requires_confirmation: bool = False
     timeout_seconds: float = 30.0
+    # Names a model plausibly reaches for that mean this tool. Production logs
+    # showed the model calling `web.open` (which never existed) roughly once a
+    # session, failing in 0ms, and then burning its whole iteration budget
+    # guessing again. Aliases turn that into a hit; `suggest()` below turns a
+    # genuine miss into a correctable one.
+    aliases: tuple[str, ...] = ()
 
     def json_schema(self) -> dict[str, object]:
         return {
@@ -55,6 +61,16 @@ class ToolSpec:
             },
             "required": list(self.required),
         }
+
+    def describe_signature(self) -> str:
+        """Human-readable parameter list, used in argument-error feedback."""
+        if not self.parameters:
+            return f"{self.name}() takes no arguments"
+        parts = []
+        for key, kind in self.parameters.items():
+            mark = "" if key in self.required else "?"
+            parts.append(f"{key}{mark}: {kind}")
+        return f"{self.name}({', '.join(parts)})"
 
 
 def _read(
@@ -506,7 +522,102 @@ _SPECS: tuple[ToolSpec, ...] = (
 )
 
 
-_BY_NAME: dict[str, ToolSpec] = {spec.name: spec for spec in _SPECS}
+# --------------------------------------------------------------------------
+# Aliases
+#
+# Production logs (2026-09-04) showed the model repeatedly calling `web.open`,
+# which never existed -- the catalogue has a `web.*` family (web.search,
+# web.show, web.read_page) but files the most obvious member of it under
+# `url.open`. Every such call failed in 0ms as UNKNOWN_TOOL, the error text
+# named no alternative, and the model simply guessed again until the loop hit
+# its iteration ceiling. One naming inconsistency cost an entire turn.
+#
+# Two mitigations, both here: known-plausible names resolve to the right tool,
+# and anything still unrecognised gets a "did you mean" list (see `suggest`).
+# Kept as one table rather than scattered across the spec literals so the
+# guessable-name surface is reviewable in a single place.
+# --------------------------------------------------------------------------
+
+_ALIASES: dict[str, tuple[str, ...]] = {
+    "url.open": ("web.open", "browser.open", "open_url", "url.navigate",
+                 "browser.navigate"),
+    "web.show": ("website.show", "web.display", "show_website", "web.render"),
+    "app.open": ("application.open", "open_application", "program.open",
+                 "app.launch"),
+    "app.close": ("application.close", "close_application", "app.quit"),
+    "web.search": ("search.web", "google.search", "web.query", "search_web"),
+    "web.read_page": ("web.read", "page.read", "read_webpage", "web.fetch"),
+    "screen.look": ("vision.look", "look_at_screen", "screen.capture",
+                    "screen.see"),
+    "screen.read_text": ("screen.ocr", "ocr.read", "read_screen_text"),
+    "screen.find_text": ("ocr.find", "find_text_on_screen", "screen.locate"),
+    "datetime.current": ("time.now", "get_datetime", "datetime.now",
+                         "clock.now"),
+    "system.run_command": ("shell.run", "run_command", "terminal.run",
+                           "command.run"),
+    "file.read": ("read_file", "files.read"),
+    "file.write": ("write_file", "files.write", "file.save"),
+    "file.delete": ("delete_file", "files.delete", "file.remove"),
+    "email.compose": ("email.send", "mail.send", "compose_email", "gmail.send"),
+    "email.list": ("email.read", "mail.list", "inbox.list",
+                   "get_recent_emails"),
+    "email.search": ("mail.search", "search_emails", "inbox.search"),
+    "calendar.list": ("calendar.events", "get_calendar_events",
+                      "calendar.read"),
+    "calendar.create": ("calendar.add", "event.create",
+                        "create_calendar_event"),
+    "memory.recall_facts": ("memory.recall", "recall_facts", "memory.get"),
+    "memory.remember_fact": ("memory.remember", "remember_fact",
+                             "memory.store"),
+    "memory.search": ("search_memory", "memory.query"),
+    "clipboard.read": ("get_clipboard", "clipboard.get"),
+    "clipboard.write": ("set_clipboard", "clipboard.set", "clipboard.copy"),
+    "media.control": ("media.play", "media.pause", "music.control"),
+    "system.diagnostics": ("system.status", "system.info",
+                           "get_system_diagnostics"),
+    "dashboard.show": ("ui.show", "show_dashboard", "dashboard.open"),
+    "dashboard.minimize": ("ui.hide", "dashboard.hide", "dismiss_dashboard",
+                           "dashboard.close"),
+    "camera.open": ("camera.start", "open_camera"),
+    "camera.close": ("camera.stop", "close_camera"),
+    "news.get": ("news.list", "get_news", "news.headlines"),
+    "stocks.quote": ("stocks.get", "get_stock_quote", "stock.price"),
+    "assignments.list": ("assignments.get", "get_assignments", "homework.list"),
+    "briefing.daily": ("briefing.get", "get_daily_briefing", "daily.brief"),
+    "reminder.set": ("reminder.add", "set_reminder", "reminders.create"),
+    "keyboard.type": ("type_text", "keyboard.write", "input.type"),
+    "mouse.click": ("click", "mouse.press", "input.click"),
+}
+
+
+def _build_index() -> tuple[dict[str, ToolSpec], dict[str, str]]:
+    import dataclasses
+
+    by_name: dict[str, ToolSpec] = {}
+    alias_to_canonical: dict[str, str] = {}
+
+    for spec in _SPECS:
+        aliases = _ALIASES.get(spec.name, ())
+        by_name[spec.name] = (
+            dataclasses.replace(spec, aliases=aliases) if aliases else spec
+        )
+
+    for canonical, aliases in _ALIASES.items():
+        if canonical not in by_name:
+            # A typo in the alias table would otherwise fail silently.
+            raise ValueError(f"alias table references unknown tool: {canonical}")
+        for alias in aliases:
+            if alias in by_name:
+                raise ValueError(
+                    f"alias {alias!r} collides with a real tool name"
+                )
+            alias_to_canonical[alias] = canonical
+
+    return by_name, alias_to_canonical
+
+
+_BY_NAME, _ALIAS_INDEX = _build_index()
+_SPECS = tuple(_BY_NAME.values())
 
 
 def all_specs() -> tuple[ToolSpec, ...]:
@@ -514,7 +625,78 @@ def all_specs() -> tuple[ToolSpec, ...]:
 
 
 def get(name: str) -> ToolSpec | None:
+    """Exact-name lookup. Prefer ``resolve`` for anything model-supplied."""
     return _BY_NAME.get(name)
+
+
+def resolve(name: str) -> tuple[ToolSpec | None, str | None]:
+    """Map a model-supplied name onto a real tool.
+
+    Returns ``(spec, canonical_name)``; ``(None, None)`` when nothing matches.
+    Tries, in order: the exact name, a known alias, and a few mechanical
+    shape-changes (case, dot/underscore/hyphen swaps) that cost nothing to
+    check and cover the bulk of near-misses.
+    """
+    if not name or not isinstance(name, str):
+        return None, None
+
+    candidate = name.strip()
+    spec = _BY_NAME.get(candidate)
+    if spec is not None:
+        return spec, spec.name
+
+    canonical = _ALIAS_INDEX.get(candidate)
+    if canonical is not None:
+        return _BY_NAME[canonical], canonical
+
+    lowered = candidate.lower()
+    for variant in (
+        lowered,
+        lowered.replace("_", "."),
+        lowered.replace(".", "_"),
+        lowered.replace("-", "."),
+        lowered.replace(" ", "."),
+    ):
+        spec = _BY_NAME.get(variant)
+        if spec is not None:
+            return spec, spec.name
+        canonical = _ALIAS_INDEX.get(variant)
+        if canonical is not None:
+            return _BY_NAME[canonical], canonical
+
+    return None, None
+
+
+def suggest(name: str, limit: int = 3) -> list[str]:
+    """Closest real tool names for an unrecognised one.
+
+    Fed back to the model so a miss becomes a one-step correction instead of
+    another blind guess. Matches on the whole name and on the part after the
+    dot, since a wrong family prefix ('web.open' vs 'url.open') is the exact
+    mistake seen in production.
+    """
+    import difflib
+
+    if not name or not isinstance(name, str):
+        return []
+
+    pool = list(_BY_NAME) + list(_ALIAS_INDEX)
+    lowered = name.strip().lower()
+
+    hits = difflib.get_close_matches(lowered, pool, n=limit * 2, cutoff=0.6)
+
+    tail = lowered.rsplit(".", 1)[-1]
+    if tail and tail != lowered:
+        for candidate in _BY_NAME:
+            if candidate.rsplit(".", 1)[-1] == tail and candidate not in hits:
+                hits.append(candidate)
+
+    canonical_hits: list[str] = []
+    for hit in hits:
+        real = _ALIAS_INDEX.get(hit, hit)
+        if real in _BY_NAME and real not in canonical_hits:
+            canonical_hits.append(real)
+    return canonical_hits[:limit]
 
 
 def names() -> tuple[str, ...]:

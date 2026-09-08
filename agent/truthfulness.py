@@ -406,18 +406,61 @@ def render_action_summary(ledger: ExecutionLedger) -> str:
         names = _humanize(r.tool_name for r in unverified)
         fragments.append(f"I ran {names} but couldn't confirm the result.")
     if failed:
-        for record in failed[:3]:
-            target = _describe_target(record)
+        # Spoken aloud, so these must read as speech rather than as a log
+        # line. Production said: "web show on https://www.google.com/search
+        # ?q=Alabama+weather failed: web.show raised RuntimeError." -- a tool
+        # id, a raw URL and an exception class, read out through the
+        # speakers. The gateway now supplies plain wording in `message`; this
+        # uses it and never re-states the tool id or a full URL.
+        seen: set[str] = set()
+        for record in failed[:2]:
             if record.state is ActionState.DENIED:
-                fragments.append(f"I wasn't allowed to run {_pretty(record.tool_name)}{target}.")
+                line = "I wasn't allowed to do that."
             elif record.state is ActionState.TIMED_OUT:
-                fragments.append(f"{_pretty(record.tool_name)}{target} timed out.")
+                line = "That took too long, so I stopped."
             elif record.state is ActionState.CANCELLED:
-                fragments.append(f"{_pretty(record.tool_name)}{target} was cancelled.")
+                line = "That was cancelled."
             else:
-                detail = f": {record.message}" if record.message else ""
-                fragments.append(f"{_pretty(record.tool_name)}{target} failed{detail}")
+                line = (record.message or "").strip()
+                if not line or _looks_technical(line):
+                    line = "That didn't go through."
+                elif not _reads_as_failure(line):
+                    # A bare fragment ("not authenticated") states a cause but
+                    # never says the action failed. Spoken on its own it can be
+                    # heard as a remark rather than a failure.
+                    line = f"That didn't go through: {line[0].lower()}{line[1:]}"
+            if line not in seen:
+                seen.add(line)
+                fragments.append(line)
     return " ".join(fragments).strip()
+
+
+_TECHNICAL_MARKERS = (
+    "raised", "traceback", "exception", "http://", "https://", "error:",
+    "errno", "none type", "nonetype", "0x",
+)
+
+
+# Wording that already tells the user something went wrong.
+_FAILURE_PHRASING = (
+    "couldn't", "could not", "didn't", "did not", "wasn't", "was not",
+    "failed", "unable", "cancelled", "canceled", "denied", "not allowed",
+    "too long", "timed out", "no browser", "refused", "isn't", "is not",
+)
+
+
+def _reads_as_failure(text: str) -> bool:
+    lowered = text.lower()
+    return any(marker in lowered for marker in _FAILURE_PHRASING)
+
+
+def _looks_technical(text: str) -> bool:
+    """Whether a message reads like a log line rather than speech."""
+    lowered = text.lower()
+    if any(marker in lowered for marker in _TECHNICAL_MARKERS):
+        return True
+    # A dotted tool id such as 'web.show' with no spaces around it.
+    return bool(re.search(r"\b[a-z_]+\.[a-z_]{2,}\b", lowered)) and " " not in lowered[:20]
 
 
 def _pretty(tool_name: str) -> str:

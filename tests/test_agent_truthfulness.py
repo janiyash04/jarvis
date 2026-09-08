@@ -200,7 +200,11 @@ class PartialCompletionTests(unittest.TestCase):
 
         summary = render_action_summary(ledger)
         self.assertIn("Done", summary)
-        self.assertIn("failed", summary.lower())
+        # The failure must be audible as a failure. A bare cause fragment
+        # ("not authenticated") gets prefixed so it cannot be misheard as a
+        # passing remark -- and the cause is still carried.
+        self.assertIn("didn't go through", summary.lower())
+        self.assertIn("not authenticated", summary.lower())
 
 
 class LedgerQueryTests(unittest.TestCase):

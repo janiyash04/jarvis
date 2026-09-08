@@ -274,16 +274,29 @@ class ToolGateway:
         as a clean success.
         """
         arguments = dict(arguments or {})
-        spec = catalog.get(tool_name)
+        spec, canonical = catalog.resolve(tool_name)
         cancelled = self._cancelled_check(cancel_event)
 
         if spec is None:
+            # An unrecognised name used to produce a bare "not an available
+            # tool", which gave the model nothing to correct toward -- in
+            # production it simply guessed again until the loop hit its
+            # iteration ceiling. Name the alternatives instead.
+            close = catalog.suggest(tool_name)
+            if close:
+                hint = " Did you mean: " + ", ".join(close) + "?"
+            else:
+                hint = (
+                    " Call one of the tools listed in this request's tool "
+                    "declarations; do not invent names."
+                )
             record = ledger.start(tool_name, arguments)
             return ledger.finish(
                 record,
                 state=ActionState.FAILED,
-                message=f"'{tool_name}' is not an available tool.",
+                message=f"'{tool_name}' is not an available tool.{hint}",
                 error_code="UNKNOWN_TOOL",
+                data={"suggestions": close},
             )
 
         cleaned, errors = validate_arguments(spec, arguments)
@@ -298,12 +311,19 @@ class ToolGateway:
         )
 
         if errors:
+            # Include the signature. Without it the model only learns that it
+            # was wrong, not what right looks like, and retries the same shape.
+            detail = "; ".join(str(e) for e in errors)
             return ledger.finish(
                 record,
                 state=ActionState.FAILED,
-                message="Invalid arguments: " + "; ".join(str(e) for e in errors),
+                message=(
+                    f"Invalid arguments: {detail}. "
+                    f"Expected {spec.describe_signature()}."
+                ),
                 error_code="INVALID_ARGUMENTS",
-                error_details="; ".join(str(e) for e in errors),
+                error_details=detail,
+                data={"expected": spec.json_schema()},
                 verification_strategy=spec.verification,
             )
 
@@ -383,12 +403,17 @@ class ToolGateway:
             )
         except Exception as exc:
             executor.shutdown(wait=False, cancel_futures=True)
+            # The message is spoken aloud when the ledger has to narrate a
+            # turn, so it must be plain English. Production leaked
+            # "web.show raised RuntimeError" through the speakers. The class
+            # name and traceback stay in error_details, where the logs want
+            # them and the user never hears them.
             return ledger.finish(
                 record,
                 state=ActionState.FAILED,
-                message=f"{spec.name} raised {type(exc).__name__}.",
+                message=_human_failure(spec),
                 error_code="TOOL_EXCEPTION",
-                error_details=str(exc),
+                error_details=f"{type(exc).__name__}: {exc}",
                 duration_ms=(time.perf_counter() - started) * 1000,
                 verification_strategy=spec.verification,
             )
@@ -464,6 +489,35 @@ class ToolGateway:
 
 
 # -- helpers ---------------------------------------------------------------
+
+# Plain-English failure wording per tool family. A voice assistant that says
+# "web.show raised RuntimeError" is reading a stack trace to its user.
+_FAILURE_PHRASES = {
+    "url.": "I couldn't open that link.",
+    "web.": "I couldn't reach that page.",
+    "app.": "I couldn't open that application.",
+    "file.": "I couldn't do that with the file.",
+    "email.": "I couldn't get to your email.",
+    "calendar.": "I couldn't get to your calendar.",
+    "camera.": "I couldn't get the camera going.",
+    "screen.": "I couldn't read the screen.",
+    "clipboard.": "I couldn't get to the clipboard.",
+    "media.": "That media control didn't go through.",
+    "power.": "That didn't go through.",
+    "memory.": "I couldn't get to my memory for that.",
+    "system.": "That command didn't run.",
+    "dashboard.": "The dashboard didn't respond.",
+    "mouse.": "That didn't go through.",
+    "keyboard.": "That didn't go through.",
+    "ui.": "That didn't go through.",
+}
+
+
+def _human_failure(spec: ToolSpec) -> str:
+    for prefix, phrase in _FAILURE_PHRASES.items():
+        if spec.name.startswith(prefix):
+            return phrase
+    return "That didn't go through."
 
 _LEGACY_FAILURE_MARKERS = (
     "couldn't", "could not", "failed", "error:", "unable to",

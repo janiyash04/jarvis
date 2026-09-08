@@ -342,7 +342,17 @@ def show_website(url: str, force_browser: bool = True) -> str:
     result = get_browser_manager().navigate(url, preference="external")
     if result.navigation_requested:
         # Step aside so the browser is actually visible over kiosk/fullscreen.
-        dashboard_bridge.dismiss_dashboard()
+        #
+        # 2026-09-08 (log-verified): this call sat outside any try, so when
+        # the webview window refused to minimize -- it raised RuntimeError in
+        # production on 09-04 -- an otherwise SUCCESSFUL navigation was
+        # reported as a failed tool. The page had opened; JARVIS announced a
+        # failure. Getting out of the way is cosmetic, and a cosmetic step
+        # must never invalidate the action it accompanies.
+        try:
+            dashboard_bridge.dismiss_dashboard()
+        except Exception as exc:
+            print(f"[actions] Couldn't step aside after navigating: {exc}")
     return result.message
 
 
