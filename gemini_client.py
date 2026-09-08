@@ -111,6 +111,11 @@ def _is_transient(e: Exception) -> bool:
     return "503" in text or "unavailable" in text or "overloaded" in text
 
 
+class ProviderTurnError(RuntimeError):
+    """The model could not be reached for a turn. Carries the provider's
+    own message so the existing 404/429/503 handling can classify it."""
+
+
 _strong_model_disabled = False
 _strong_disabled_until = 0.0  # 2026-07-15: quota-based escalation pause
 # 2026-07-10: ask() can now be reached from two threads at once (the voice
@@ -148,7 +153,7 @@ def _run_turn(prompt: str, model: str, *, source: str = "voice"):
         history=_seed_history(),
     )
 
-    return handle_request(
+    result = handle_request(
         annotated,
         client,
         source=source,
@@ -156,6 +161,19 @@ def _run_turn(prompt: str, model: str, *, source: str = "voice"):
         conversation_logger=None,  # logged below against the RAW prompt
         trace_sink=_log_trace,
     )
+
+    # 2026-09-08 (log-verified regression): the tool loop converts a provider
+    # exception into a provider_error RESULT rather than re-raising. That
+    # silently orphaned every handler in this module that keys off the
+    # exception -- the strong-model 429 fallback to the fast model, the
+    # per-minute escalation pause, and _friendly_error's quota message. On
+    # Aug 23 a 429 on gemini-3.5-flash fell back and answered; on Sep 8 the
+    # identical 429 produced "I couldn't reach my language model just then"
+    # twice in a row, with no fallback at all. Re-raise here so the seam
+    # between the loop and this module carries failures the way it used to.
+    if result.provider_failed:
+        raise ProviderTurnError(result.provider_error or result.loop.stopped_because)
+    return result
 
 
 def _log_trace(trace) -> None:

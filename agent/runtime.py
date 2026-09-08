@@ -70,6 +70,20 @@ class TurnResult:
     def modified_by_guard(self) -> bool:
         return bool(self.guard and self.guard.modified)
 
+    @property
+    def provider_failed(self) -> bool:
+        """The model itself could not be reached or refused the request.
+
+        Distinct from a tool failing or the loop hitting its ceiling: nothing
+        was generated at all. Callers that own a fallback (a cheaper model,
+        a local one) need to see this rather than a polite apology string.
+        """
+        return bool(self.loop and self.loop.stopped_because.startswith("provider_error"))
+
+    @property
+    def provider_error(self) -> str:
+        return self.loop.provider_error if self.loop else ""
+
 
 ConversationLogger = Callable[[str, str], None]
 
