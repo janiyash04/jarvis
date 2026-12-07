@@ -3,9 +3,9 @@
 
 def test_bot_token_never_reaches_the_log():
     import logging_config
-    line = "send failed: https://api.telegram.org/bot123456789:AAE2bFAKE0fake0FAKE0fake0FAKE0fake0/sendMessage"
+    line = "send failed: https://api.telegram.org/bot1234567:not-a-real-token-used-in-tests/sendMessage"
     out = logging_config.redact(line)
-    assert "AAE2b" not in out and "bot<telegram-token>" in out
+    assert "not-a-real-token" not in out and "bot<telegram-token>" in out
     assert "AIza" not in logging_config.redact("?key=AIzaSyA1234567890abcdefghijk")
 
 
