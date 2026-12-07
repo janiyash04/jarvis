@@ -1,4 +1,36 @@
-# Jarvis
+# JARVIS: a voice-first AI agent for Windows
+
+JARVIS is a personal AI agent that runs on my PC. Say "Hey Jarvis" and it plans and carries out real tasks: opening apps and sites, controlling the desktop, reading the screen, managing Google Calendar and Gmail, researching, and handing coding work to Claude Code. Every action that changes something waits for spoken confirmation, and a truthfulness guard stops it from claiming an action it didn't verify.
+
+## Highlights
+- **Multi-model orchestration:** Gemini plans and routes tasks to tools and specialist models, with free fallback models and a Claude Code hand-off for coding.
+- **Tool use with safety rails:** a permission layer, spoken confirmation before any change, and deletes that go to the Recycle Bin or Trash.
+- **Grounded actions:** observes the screen before and after acting (OCR, UI Automation targets) instead of assuming it worked.
+- **Memory:** long-term and semantic memory in SQLite, plus a user profile it loads every turn.
+- **Voice:** wake word (openWakeWord), local speech-to-text (faster-whisper), neural TTS (Piper, Edge TTS).
+- **Extras:** hand-gesture and camera control (MediaPipe), Telegram remote control, a stock-research plugin.
+- **Tested:** 800+ automated tests plus eval suites for latency, reliability and app launching.
+
+## Tech stack
+Python, Google Gemini API, Claude Code, FastAPI, SQLite, MediaPipe, OpenCV, faster-whisper, Piper TTS, pywebview, Windows UI Automation.
+
+## Code map
+| Folder | What it does |
+|---|---|
+| `agent/` | Tool catalog, permission checks, truthfulness guard |
+| `planner/` | Intent detection and routing |
+| `prompts/` | Personality and tool-use policy |
+| `desktop/`, `browser/` | Apps, windows, keyboard, mouse, websites |
+| `vision/`, `ui_system/` | Seeing and reading the screen |
+| `memory_system/` | Long-term memory |
+| `trader/` | Stock research and alerts plugin |
+| `tests/`, `evals/` | Test suite and evals |
+
+Secrets (`.env`, Google tokens), databases and logs are git-ignored. Copy `.env.example` to `.env` and add your own keys.
+
+---
+
+## Full guide
 
 A personal, always-on voice assistant for your Windows PC, powered by Google
 Gemini. It restores your saved safe dashboard mode (minimized by default) and

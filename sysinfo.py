@@ -128,6 +128,14 @@ def start_ticker(ui, interval: float = 8.0) -> None:
     def _loop():
         while True:
             try:
+                # 2026-11-07: only poll when the dashboard is on screen and no game is running
+                try:
+                    import game_mode
+                    if game_mode.active() or getattr(ui, 'layout', 'full') != 'full':
+                        time.sleep(interval)
+                        continue
+                except Exception:
+                    pass
                 items = []
                 cpu = _cpu_percent(timeout=4)
                 if cpu is not None:

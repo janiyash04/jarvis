@@ -76,7 +76,27 @@ def close_application(app_name: str) -> str:
         return f"Couldn't close '{target.title}': {e}"
     remainder = len(matches) - 1
     suffix = f" ({remainder} more window(s) with that name are still open.)" if remainder else ""
-    return f"Asked '{target.title}' to close.{suffix}"
+    # 2026-10-09 (live log: "app.close state=partial" + the guard correcting
+    # the reply): this was verified by "is the PROCESS gone?", but Windows 11
+    # Notepad/Chrome keep one process for many windows, so a window that DID
+    # close still failed verification. Check the window itself instead.
+    import time as _time
+    closed = False
+    for _ in range(15):
+        _time.sleep(0.2)
+        try:
+            if not ctypes.windll.user32.IsWindow(target.handle):
+                closed = True
+                break
+        except Exception:
+            break
+    if closed:
+        return {"status": "ok", "verified": True, "message": f"Closed '{target.title}'.{suffix}"}
+    return {
+        "status": "partial",
+        "verified": False,
+        "message": f"Asked '{target.title}' to close, but it's still open -- it may be asking to save changes.{suffix}",
+    }
 
 
 def open_url(url: str) -> str:

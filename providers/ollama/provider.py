@@ -40,12 +40,46 @@ _SYSTEM = (
 )
 
 
+_resolved: dict[str, tuple[float, str]] = {}
+
+
+def installed_chat_models(url: str, timeout: float = 1.5) -> list[str]:
+    """Names of pulled models that can chat (embedding models excluded)."""
+    try:
+        with urllib.request.urlopen(f"{url}/api/tags", timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    except Exception:
+        return []
+    names = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+    return [n for n in names if "embed" not in n.lower()]
+
+
+def _pick_model(url: str, wanted: str) -> str:
+    """2026-10-08 (live log: '[ollama] Local generation failed (HTTP Error 404)'):
+    OLLAMA_MODEL (default llama3.2) was never pulled, so every local fallback
+    404'd. Use the configured model if it's installed, otherwise the first
+    installed chat model. Cached for 5 minutes."""
+    import time as _time
+
+    cached = _resolved.get(wanted)
+    if cached and _time.time() - cached[0] < 300:
+        return cached[1]
+    installed = installed_chat_models(url)
+    base = wanted.split(":")[0]
+    choice = next((n for n in installed if n == wanted or n.split(":")[0] == base), "")
+    if not choice and installed:
+        choice = installed[0]
+        print(f"[ollama] '{wanted}' isn't pulled; using installed model '{choice}' instead.")
+    _resolved[wanted] = (_time.time(), choice)
+    return choice
+
+
 def _settings() -> tuple[str, str]:
     import config
 
     url = getattr(config, "OLLAMA_URL", "http://localhost:11434").rstrip("/")
-    model = getattr(config, "OLLAMA_MODEL", "llama3.2")
-    return url, model
+    wanted = getattr(config, "OLLAMA_MODEL", "llama3.2")
+    return url, (_pick_model(url, wanted) or wanted)
 
 
 def ollama_available(timeout: float = 1.5) -> tuple[bool, str]:
@@ -69,6 +103,10 @@ def generate_text(prompt: str, *, timeout: float = 60.0) -> str | None:
         "prompt": prompt,
         "system": _SYSTEM,
         "stream": False,
+        # 2026-10-09 (live log: "Memory's up at 94 percent"): qwen3:8b holds
+        # ~5-6 GB while loaded, and Ollama keeps it for 5 min by default.
+        # Unload after 1 min idle so the RAM comes back between uses.
+        "keep_alive": "1m",
     }).encode("utf-8")
     request = urllib.request.Request(
         f"{url}/api/generate",
@@ -106,4 +144,11 @@ class OllamaProvider:
         return None
 
     def health(self) -> tuple[bool, str]:
-        return ollama_available()
+        up, reason = ollama_available()
+        if not up:
+            return up, reason
+        url, _ = _settings()
+        # Up is not enough: with no chat model pulled every request 404s.
+        if not installed_chat_models(url):
+            return False, "no chat model pulled (run: ollama pull qwen3:8b)"
+        return True, "ready"

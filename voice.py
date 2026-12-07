@@ -50,7 +50,9 @@ risk entirely.
 """
 
 import asyncio
+import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -69,8 +71,8 @@ _recognizer = sr.Recognizer()
 # The SpeechRecognition default (0.8s) clips people who pause mid-thought;
 # ~1.1s gives room to breathe without feeling laggy. non_speaking_duration
 # must stay <= pause_threshold (it's the audio kept on each end).
-_recognizer.pause_threshold = 1.1
-_recognizer.non_speaking_duration = 0.6
+_recognizer.pause_threshold = float(os.getenv("VOICE_PAUSE_SECONDS", "0.8"))
+_recognizer.non_speaking_duration = min(0.5, _recognizer.pause_threshold)
 
 # 2026-07-10: added "hey jar"/"hey jarv" -- log showed Google STT repeatedly
 # cutting the name short ('hey jar' twice in a row) while the user was
@@ -93,6 +95,14 @@ def _is_wake_phrase(heard: str) -> bool:
 TTS_VOICE = "en-GB-RyanNeural"  # edge-tts fallback voice -- used only if Piper isn't available
 _TMP_DIR = Path(tempfile.gettempdir()) / "jarvis-v1-voice"
 _TMP_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _tmp_dir() -> Path:
+    """The voice scratch folder, recreated if Windows' temp cleanup removed it.
+    2026-11-11 (live log): Storage Sense emptied %TEMP% while Jarvis ran, and
+    every voice -- Piper, edge-tts, streaming -- failed with 'No such file'."""
+    _TMP_DIR.mkdir(parents=True, exist_ok=True)
+    return _TMP_DIR
 _last_speak_audio: Path | None = None  # tracks the previous utterance's file, for best-effort cleanup
 
 _VOICES_DIR = Path(__file__).parent / "voices"
@@ -146,6 +156,9 @@ class _BargeInMonitor:
         self.triggered = False
         self._stop_requested = False
         self._thread: threading.Thread | None = None
+        # Streamed replies play several clips back to back; while `hold` is
+        # set the monitor keeps listening in the gaps between clips.
+        self.hold = False
 
     def start(self) -> None:
         self._stop_requested = False
@@ -171,7 +184,7 @@ class _BargeInMonitor:
 
         loud_streak = 0
         try:
-            while not self._stop_requested and pygame.mixer.music.get_busy():
+            while not self._stop_requested and (self.hold or pygame.mixer.music.get_busy()):
                 try:
                     data = stream.read(_MIC_CHUNK, exception_on_overflow=False)
                 except Exception:
@@ -310,23 +323,34 @@ def speak(text: str) -> bool:
         edge_first = True
 
     if edge_first:
-        mp3_path = _TMP_DIR / f"speak-{uuid.uuid4().hex}.mp3"
+        mp3_path = _tmp_dir() / f"speak-{uuid.uuid4().hex}.mp3"
         try:
             communicate_and_save(text, mp3_path)
             audio_path = mp3_path
         except Exception as e:
             print(f"[voice] edge-tts synthesis failed ({e}) -- trying the local Piper voice.")
 
+    # 2026-10-23 latency: stream multi-sentence Piper replies -- start
+    # playing sentence 1 while the rest are still being synthesized, so the
+    # first word lands after ONE sentence of synthesis instead of the whole
+    # reply. Returns None if streaming couldn't start (falls through below).
+    if not edge_first and _piper_voice is not None and _STREAM_TTS:
+        sentences = [x.strip() for x in _SENTENCE_SPLIT_RE.split(text) if x.strip()]
+        if len(sentences) > 1:
+            streamed = _speak_piper_streamed(sentences)
+            if streamed is not None:
+                return streamed
+
     # Piper -- the local JARVIS-timbre voice (primary when VOICE_PRIMARY=piper,
     # otherwise the offline fallback), with paced/emotion-colored delivery.
     if audio_path is None and _piper_voice is not None:
-        wav_path = _TMP_DIR / f"speak-{uuid.uuid4().hex}.wav"
+        wav_path = _tmp_dir() / f"speak-{uuid.uuid4().hex}.wav"
         if _piper_synthesize(text, wav_path):
             audio_path = wav_path
 
     # edge-tts as the fallback when Piper was primary (or Piper failed too).
     if audio_path is None and not edge_first:
-        mp3_path = _TMP_DIR / f"speak-{uuid.uuid4().hex}.mp3"
+        mp3_path = _tmp_dir() / f"speak-{uuid.uuid4().hex}.mp3"
         try:
             communicate_and_save(text, mp3_path)
             audio_path = mp3_path
@@ -364,8 +388,116 @@ def speak(text: str) -> bool:
     return monitor.triggered
 
 
+_STOP_STREAM = threading.Event()  # set by stop_speaking() to end a streamed reply
+_STREAM_TTS = os.getenv("VOICE_STREAM", "on").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _synth_piece(sentence: str) -> tuple[Path, float] | None:
+    """One sentence -> polished wav with its mood's tempo; None on failure."""
+    if sentence and sentence[-1] not in ".!?":
+        sentence += "."
+    length_scale, noise_scale, pause_after = _MOODS[_classify_mood(sentence)]
+    piece = _tmp_dir() / f"stream-{uuid.uuid4().hex}.wav"
+    try:
+        with wave.open(str(piece), "wb") as wav_file:
+            _piper_call(sentence, wav_file, length_scale, noise_scale)
+        if not (piece.exists() and piece.stat().st_size > 0):
+            return None
+        _polish_wav(piece)
+        return piece, pause_after
+    except Exception as e:
+        print(f"[voice] Streamed synthesis failed on a sentence ({e}).")
+        return None
+
+
+def _speak_piper_streamed(sentences: list[str]) -> bool | None:
+    """Plays sentence N while sentence N+1 is synthesized on a worker thread.
+    Returns the barge-in flag like speak(), or None if even the first
+    sentence couldn't be synthesized (caller falls back to the normal path)."""
+    import queue
+
+    global _last_speak_audio
+    sentences = sentences[:_PIPER_MAX_PIECES]
+    first = _synth_piece(sentences[0])
+    if first is None:
+        return None
+
+    ready: "queue.Queue[tuple[Path, float] | None]" = queue.Queue()
+    ready.put(first)
+    cancelled = threading.Event()
+    _STOP_STREAM.clear()
+
+    def _producer():
+        for sentence in sentences[1:]:
+            if cancelled.is_set():
+                break
+            piece = _synth_piece(sentence)
+            if piece is not None:
+                ready.put(piece)
+        ready.put(None)  # end of reply
+
+    threading.Thread(target=_producer, daemon=True).start()
+
+    monitor = _BargeInMonitor()
+    monitor.hold = True
+    played: list[Path] = []
+    started = False
+    try:
+        while True:
+            try:
+                item = ready.get(timeout=15)
+            except queue.Empty:
+                break
+            if item is None or monitor.triggered or _STOP_STREAM.is_set():
+                break
+            piece, pause_after = item
+            pygame.mixer.music.load(str(piece))
+            pygame.mixer.music.play()
+            played.append(piece)
+            if not started:
+                monitor.start()
+                started = True
+            while pygame.mixer.music.get_busy() and not monitor.triggered:
+                time.sleep(0.02)
+            if monitor.triggered or _STOP_STREAM.is_set():
+                break
+            # the breath between sentences (only if more audio follows)
+            deadline = time.time() + pause_after
+            while time.time() < deadline and not monitor.triggered:
+                time.sleep(0.02)
+    except Exception as e:
+        print(f"[voice] Streamed playback failed ({e}).")
+    finally:
+        cancelled.set()
+        monitor.hold = False
+        monitor.stop()
+        # pygame keeps the LAST loaded file locked; delete the others now
+        # and that one on the next reply (same rule as speak()).
+        stale = played[:-1] + ([_last_speak_audio] if _last_speak_audio else [])
+        for path in stale:
+            try:
+                path.unlink(missing_ok=True)
+            except Exception:
+                pass
+        if played:
+            _last_speak_audio = played[-1]
+        # drain anything synthesized but never played
+        while True:
+            try:
+                left = ready.get_nowait()
+            except Exception:
+                break
+            if left:
+                try:
+                    left[0].unlink(missing_ok=True)
+                except Exception:
+                    pass
+    return monitor.triggered
+
+
 def stop_speaking() -> None:
     """Immediately stop active audio playback for emergency-stop handling."""
+    _STOP_STREAM.set()
     try:
         pygame.mixer.music.stop()
     except Exception:
@@ -512,7 +644,7 @@ def _piper_synthesize_paced(sentences: list[str], wav_path: Path) -> bool:
             if sentence and sentence[-1] not in ".!?":
                 sentence = sentence + "."
             length_scale, noise_scale, pause_after = _MOODS[_classify_mood(sentence)]
-            piece = _TMP_DIR / f"piece-{uuid.uuid4().hex}.wav"
+            piece = _tmp_dir() / f"piece-{uuid.uuid4().hex}.wav"
             with wave.open(str(piece), "wb") as wav_file:
                 _piper_call(sentence, wav_file, length_scale, noise_scale)
             if not (piece.exists() and piece.stat().st_size > 0):
@@ -627,7 +759,15 @@ def listen_raw(timeout=None, phrase_time_limit=8) -> str:
         engine = getattr(config, "STT_ENGINE", "auto")
     except Exception:
         engine = "auto"
-    if engine in ("auto", "whisper"):
+    if engine in ("auto", "groq", "cloud"):
+        try:
+            import stt_groq
+            text = stt_groq.transcribe_wav_bytes(audio.get_wav_data())
+            if text is not None:
+                return text  # '' = Groq heard silence; don't second-guess it
+        except Exception as e:
+            print(f"[voice] Cloud STT error ({e}) -- using local recognition.")
+    if engine in ("auto", "whisper", "groq", "cloud"):
         try:
             import stt_whisper
             if stt_whisper.available():
@@ -656,18 +796,214 @@ def listen_raw(timeout=None, phrase_time_limit=8) -> str:
         return ""
 
 
+# ── offline wake word (2026-10-08, ROADMAP 1.1) ─────────────────────────
+# The STT-polling loop below records a 4-second clip every ~5 s and sends it
+# to a recognizer all day: slow, quota-hungry, and (with Google STT) a privacy
+# leak. openWakeWord ships a pretrained "hey jarvis" model that runs on the CPU
+# in a few ms per 80 ms frame, fully offline, and only then wakes the real STT.
+# Install: venv\Scripts\pip install openwakeword onnxruntime
+# The first run downloads the small model files once; after that it's offline.
+# Anything missing or failing -> the old loop, exactly as before.
+_OWW_CHUNK = 1280  # 80 ms at 16 kHz -- the frame size openWakeWord expects
+_oww_model = None
+_oww_failed = False
+
+
+def _load_wake_model():
+    global _oww_model, _oww_failed
+    if _oww_model is not None or _oww_failed:
+        return _oww_model
+    try:
+        import openwakeword
+        from openwakeword.model import Model
+        try:
+            openwakeword.utils.download_models(model_names=["hey_jarvis"])
+        except TypeError:
+            openwakeword.utils.download_models()
+        except Exception as e:
+            print(f"[voice] openWakeWord model download skipped ({e}) -- using cached files if any.")
+        _oww_model = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+        print("[voice] Offline wake word ready (openWakeWord 'hey jarvis').")
+    except Exception as e:
+        _oww_failed = True
+        print(f"[voice] Offline wake word unavailable ({e}) -- using the speech-recognition wake loop.")
+    return _oww_model
+
+
+def _wake_threshold() -> float:
+    try:
+        import config
+        return float(getattr(config, "WAKE_THRESHOLD", 0.5))
+    except Exception:
+        return 0.5
+
+
+def _game_threshold(base: float) -> float:
+    """2026-11-14 (live log): mid-Valorant, game audio / voice chat woke Jarvis,
+    which then answered teammates. While a game runs, be much stricter."""
+    try:
+        import game_mode
+        if game_mode.active():
+            return max(base, float(os.getenv("WAKE_THRESHOLD_GAMING", "0.85")))
+    except Exception:
+        pass
+    return base
+
+
+# 2026-12-03 (live log): the TV and family conversations triggered "Hey
+# Jarvis" at 0.9+ confidence late at night (00:16, 00:53, 23:03, 23:25...), and
+# Jarvis then chatted back in Hindi, Spanish and Italian -- and read a "Good
+# morning" briefing at midnight. openWakeWord only matches a sound pattern, so
+# each detection is now double-checked: the last ~2 s of audio go to Whisper,
+# and if it clearly didn't hear "Jarvis" the wake is ignored. If the check
+# can't run (offline, slow), the wake is trusted, as before.
+_WAKE_HEARD_RE = re.compile(r"\b(jarv\w*|jerv\w*|jarb\w*|jav\w*is|garv\w*|charv\w*|travis|jar\s?vis|service)\b")
+
+
+def _confirm_wake(chunks) -> bool:
+    if os.getenv("WAKE_VERIFY", "on").lower() in ("off", "0", "false"):
+        return True
+    try:
+        import io
+        import stt_groq
+        if not stt_groq.available():
+            return True
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(_MIC_RATE)
+            w.writeframes(b"".join(chunks))
+        text = stt_groq.transcribe_wav_bytes(buf.getvalue(), prompt="", timeout=1.5, park_on_error=False)
+    except Exception:
+        return True
+    if text is None:
+        return True  # couldn't check -- trust the detector
+    if _WAKE_HEARD_RE.search(text.lower()):
+        return True
+    print(f"[voice] Wake word ignored -- the double-check heard {text[:60]!r}.")
+    return False
+
+
+def _wait_for_wake_word_offline() -> bool:
+    """Blocks until openWakeWord hears "hey jarvis". Returns False (without
+    blocking) if the engine or the mic can't be used, so the caller falls
+    back to the old loop."""
+    try:
+        import config
+        engine = getattr(config, "WAKE_ENGINE", "auto")
+    except Exception:
+        engine = "auto"
+    if engine == "stt":
+        return False
+    model = _load_wake_model()
+    if model is None:
+        return False
+    try:
+        pa = _get_pyaudio()
+        stream = pa.open(
+            format=pyaudio.paInt16, channels=1, rate=_MIC_RATE,
+            input=True, frames_per_buffer=_OWW_CHUNK,
+        )
+    except Exception as e:
+        print(f"[voice] Couldn't open the mic for the offline wake word ({e}).")
+        return False
+    threshold = _wake_threshold()
+    print(f"Listening for the wake word: 'Hey Jarvis' (offline, threshold {threshold}) ...")
+    try:
+        model.reset()
+    except Exception:
+        pass
+    import collections
+    recent = collections.deque(maxlen=int(2.0 * _MIC_RATE / _OWW_CHUNK))  # ~2 s of audio
+    try:
+        while True:
+            data = stream.read(_OWW_CHUNK, exception_on_overflow=False)
+            recent.append(data)
+            if _MANUAL_WAKE.is_set():
+                _MANUAL_WAKE.clear()
+                print("[voice] Woken from the UI.")
+                return True
+            scores = model.predict(np.frombuffer(data, dtype=np.int16))
+            best = max(scores.values()) if scores else 0.0
+            if best >= _game_threshold(threshold):
+                print(f"[voice] Wake word detected offline (score {best:.2f}).")
+                try:
+                    model.reset()
+                except Exception:
+                    pass
+                for _ in range(4):  # ~0.3 s more so the whole word is in the clip
+                    recent.append(stream.read(_OWW_CHUNK, exception_on_overflow=False))
+                if _confirm_wake(list(recent)):
+                    return True
+                recent.clear()
+                continue
+    except Exception as e:
+        print(f"[voice] Offline wake word stopped ({e}) -- falling back for this wake.")
+        return False
+    finally:
+        try:
+            stream.stop_stream()
+            stream.close()
+        except Exception:
+            pass
+
+
+_MANUAL_WAKE = threading.Event()
+
+
+def trigger_wake() -> None:
+    """2026-11-07: the companion UI's mic button -- wake Jarvis without
+    saying "Hey Jarvis"."""
+    _MANUAL_WAKE.set()
+
+
 def wait_for_wake_word() -> None:
     """Blocks until the wake word is heard. Falls back to typing if no
     microphone is available."""
+    if _MANUAL_WAKE.is_set():
+        _MANUAL_WAKE.clear()
+        return
+    if _wait_for_wake_word_offline():
+        return
     print("Listening for the wake word: 'Hey Jarvis' ...")
+    attempts = 0
     while True:
+        attempts += 1
+        # 2026-12-03 (live log): after one mic hiccup the offline wake word gave
+        # up "for this wake" and the speech-to-text fallback ran for the rest of
+        # the evening, transcribing every sound in the room ("hehehe", "check my
+        # gmail"...). Go back to the light offline detector as soon as the mic
+        # works again.
+        if attempts % 3 == 0 and _oww_model is not None:
+            if _wait_for_wake_word_offline():
+                return
         try:
             heard = listen_raw(timeout=5, phrase_time_limit=4)
         except OSError:
+            # 2026-11-23 (live log, twice): the headset dropped mid-game
+            # ("Unanticipated host error"), and input() under pythonw raised
+            # RuntimeError ("lost sys.stdin"), crashing the voice loop. With no
+            # console there's nothing to type into: wait for the mic to return,
+            # and go back to the offline wake word as soon as it does.
+            if sys.stdin is None or not getattr(sys.stdin, "isatty", lambda: False)():
+                if not getattr(wait_for_wake_word, "_mic_note", False):
+                    print("[voice] Microphone unavailable -- waiting for it to come back "
+                          "(the orb's mic button and typing still work).")
+                    wait_for_wake_word._mic_note = True
+                for _ in range(10):
+                    if _MANUAL_WAKE.is_set():
+                        _MANUAL_WAKE.clear()
+                        return
+                    time.sleep(1)
+                if _wait_for_wake_word_offline():
+                    wait_for_wake_word._mic_note = False
+                    return
+                continue
             print("No microphone detected. Type 'jarvis' and press Enter instead.")
             try:
                 typed = input("> ").strip().lower()
-            except EOFError:
+            except (EOFError, RuntimeError):
                 # 2026-07-15 bug fix: under pythonw there is no console, so
                 # input() raises EOFError -- previously this killed the wake
                 # loop thread. Sleep and retry (a mic may be plugged in later;
@@ -685,7 +1021,8 @@ def wait_for_wake_word() -> None:
         # to avoid spamming the log every 5s during normal silence.
         if heard:
             print(f"[voice] Wake-word check heard: {heard!r}")
-        if _is_wake_phrase(heard):
+        if _is_wake_phrase(heard) or _MANUAL_WAKE.is_set():
+            _MANUAL_WAKE.clear()
             return
 
 
@@ -694,11 +1031,59 @@ def listen_command() -> str:
     return listen_raw(timeout=6, phrase_time_limit=12)
 
 
+# 2026-10-08: remote confirmation. While a command from a remote channel
+# (Telegram) is running, confirmations go to that channel instead of the
+# speakers -- the person who asked is the one who must say yes. Set only for
+# the duration of the remote command; everything else is unchanged.
+_remote_confirmer = None
+_remote_confirmer_lock = threading.Lock()
+
+
+class remote_confirmation:
+    """Context manager: route confirm() to ``asker(description) -> bool``."""
+
+    def __init__(self, asker):
+        self._asker = asker
+        self._previous = None
+
+    def __enter__(self):
+        global _remote_confirmer
+        with _remote_confirmer_lock:
+            self._previous = _remote_confirmer
+            _remote_confirmer = self._asker
+        return self
+
+    def __exit__(self, *exc):
+        global _remote_confirmer
+        with _remote_confirmer_lock:
+            _remote_confirmer = self._previous
+        return False
+
+
+confirmation_denials = 0  # 2026-10-11: read by the gateway to log refusals as DENIED
+
+
 def confirm(description: str) -> bool:
     """Speaks what Jarvis is about to do and listens for a spoken "yes"
     before proceeding. Falls back to typed input if no microphone is found.
     Shared by any tool that sends, creates, edits, or deletes something.
     """
+    global confirmation_denials
+    approved = _confirm(description)
+    if not approved:
+        confirmation_denials += 1
+    return approved
+
+
+def _confirm(description: str) -> bool:
+    asker = _remote_confirmer
+    if asker is not None:
+        print(f"\n[Jarvis wants to (remote confirm)]: {description}")
+        try:
+            return bool(asker(description))
+        except Exception as e:
+            print(f"[voice] Remote confirmation failed ({e}) -- treating it as no.")
+            return False
     print(f"\n[Jarvis wants to]: {description}")
     speak(f"{description} Say yes to confirm, or no to cancel.")
     try:

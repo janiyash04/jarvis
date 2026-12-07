@@ -65,6 +65,18 @@ class BriefingTests(unittest.TestCase):
         self.assertNotIn("clean slate", text)
         self.assertNotIn("feed down", text)
 
+    def test_briefing_lists_are_capped_and_ids_timestamps_dropped(self):
+        import briefing
+        import reminders
+
+        pending = "#1 at 9:00 AM: gym\n#2 at 1:00 PM: call mom\n#3 at 6:00 PM: groceries"
+        with patch.object(reminders, "list_reminders", return_value=pending):
+            text = briefing._reminders()
+        self.assertEqual(text, "Reminders: 9:00 AM: gym, 1:00 PM: call mom, and 1 more.")
+
+        self.assertEqual(briefing._event_line("Standup — 2026-11-14T09:30:00+05:30"), "Standup at 9:30 AM")
+        self.assertEqual(briefing._event_line("Holiday — 2026-11-14"), "Holiday")
+
     def test_briefing_never_raises(self):
         def boom():
             raise RuntimeError("everything is down")

@@ -9,7 +9,7 @@ from .models import ReleaseFile, ReleaseManifest
 
 
 PACKAGE_DIRECTORIES = (
-    "automation", "browser", "core", "desktop", "diagnostics", "memory_system",
+    "assets", "automation", "browser", "core", "desktop", "diagnostics", "memory_system",
     "performance", "planner", "plugins", "prompts", "providers", "release",
     "scripts", "security", "tools", "ui_system", "verification", "vision",
 )

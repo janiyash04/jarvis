@@ -122,7 +122,7 @@ class BrowserManager:
             navigation.location is not BrowserLocation.EXTERNAL
             and (
                 not navigation.navigation_requested
-                or (preference == "auto" and not navigation.verified)
+                or (preference in ("auto", "embedded") and not navigation.verified)
             )
         )
         external = self.selector.adapters.get("external")

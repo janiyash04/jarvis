@@ -181,106 +181,119 @@
 
   <header id="command-bar" aria-label="JARVIS command status">
     <div id="brand-lockup">
-      <div class="brand-mark" aria-hidden="true"><span>J</span></div>
+      <div class="brand-mark" aria-hidden="true"><img src="assets/jarvis.png" alt=""></div>
       <div class="brand-copy">
-        <strong>JARVIS</strong>
+        <strong>Jarvis</strong>
         <span>AEGIS INTELLIGENCE SYSTEM</span>
       </div>
     </div>
     <div id="workspace-label">COMMAND CENTER <span>//</span> <b id="current-mode">CORE</b></div>
     <div class="command-signals">
       <div id="system-state" data-state="idle"><i></i><span id="system-state-text">STANDBY</span></div>
-      <div id="privacy-state"><i></i>LOCAL SESSION</div>
+      <div id="privacy-state"><i></i>Local session</div>
       <button id="kiosk-exit" type="button" title="Restore the Windows taskbar">EXIT KIOSK</button>
       <div id="header-clock" class="mono">--:--</div>
     </div>
   </header>
 
-  <!-- ambient -->
+  <!-- ambient (2026-11-08): a calm clock with the orb resting above it -->
   <div id="view-ambient" class="mode-view">
-    <div id="sphere-wrap">
-      <canvas id="sphere"></canvas>
-      <div id="ambient-word">JARVIS</div>
+    <div class="j-stage j-ambient">
+      <canvas id="amb-orb" class="j-orb" title="Wake Jarvis"></canvas>
+      <div id="ambient-clock">--:--</div>
+      <div id="ambient-date">&nbsp;</div>
+      <div class="j-hint">Say &ldquo;Hey Jarvis&rdquo; or move the mouse</div>
     </div>
-    <div id="ambient-clock" class="mono">--:--</div>
-    <div id="ambient-date">&nbsp;</div>
+    <canvas id="sphere" hidden></canvas>
   </div>
 
-  <!-- core -->
+  <!-- core (2026-11-08): the orb front and centre, ask anything -->
   <div id="view-core" class="mode-view">
-    <section id="core-copy" aria-label="JARVIS command center">
-      <div id="core-kicker">PERSONAL INTELLIGENCE <span>// ONLINE</span></div>
-      <h1 id="core-title">Ready when you are.</h1>
-      <p id="core-subtitle">Say “Hey Jarvis” or choose a command to begin.</p>
+    <div class="j-stage j-core">
+      <canvas id="core-orb" class="j-orb" title="Tap to talk"></canvas>
+      <div id="core-state" class="j-state">Ready</div>
+      <h1 id="core-title">Hello</h1>
+      <p id="core-subtitle">Say &ldquo;Hey Jarvis&rdquo;, tap the orb, or type below.</p>
+      <div id="core-caption" class="j-caption" aria-live="polite"><span id="core-you"></span><span id="core-reply"></span></div>
+      <label id="core-ask" class="j-ask">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="core-cmd" placeholder="Ask Jarvis anything..." autocomplete="off">
+        <kbd>Enter</kbd>
+      </label>
       <div id="core-actions">
-        <button class="quick-action" data-command="Show the dashboard"><span>01</span>Dashboard</button>
-        <button class="quick-action" data-command="Run the JARVIS self-check"><span>02</span>System check</button>
-        <button class="quick-action" data-command="Open the memory widget"><span>03</span>Memory</button>
-        <button class="quick-action" data-command="What is my active project?"><span>04</span>Active context</button>
+        <button class="j-chip" data-local-mode="dash">Dashboard</button>
+        <button class="j-chip" data-command="What's on my calendar today?">Calendar</button>
+        <button class="j-chip" data-command="What's the weather today?">Weather</button>
+        <button class="j-chip" data-command="Run the JARVIS self-check">System check</button>
+        <button class="j-chip" data-command="What is my active project?">Active project</button>
       </div>
-    </section>
-    <div id="core-state">STANDBY</div>
+    </div>
   </div>
 
-  <!-- dash -->
-  <div id="view-dash" class="mode-view">
-    <div id="ticker" class="mono"></div>
-    <div id="dash-grid">
-      <div class="col">
-        <div id="feed-box" class="box">
-          <div id="feed-tag"><div id="feed-dot"></div>
-            <div class="panel-heading">MISSION VISUAL</div></div>
-          <div id="feed-body">
-            <div class="feed-standby">
-              <div class="feed-reticle" aria-hidden="true"><i></i><i></i><i></i></div>
-              <strong>VISUAL CHANNEL STANDBY</strong>
-              <span>Request a screen analysis, camera feed, or live map.</span>
-              <div class="feed-capabilities"><b>SCREEN</b><b>CAMERA</b><b>MAP</b></div>
-            </div>
-          </div>
-        </div>
-        <div id="news-box" class="box">
-          <div class="box-head">WORLD // NEWS</div>
-          <div id="news-list" class="news-list"></div>
-        </div>
+  <!-- dash (2026-11-07 redesign: one clean grid, real data only) -->
+  <div id="view-dash" class="mode-view dash2">
+    <div id="d2-hero">
+      <canvas id="d2-orb" title="Jarvis"></canvas>
+      <div id="d2-greet">
+        <h1 id="d2-hello">Good afternoon</h1>
+        <p id="d2-date">&nbsp;</p>
       </div>
-      <div class="col">
-        <div id="chart-box" class="box">
-          <div id="chart-head">
-            <div id="chart-title" style="font-size:10px;letter-spacing:.32em;color:rgba(140,190,250,.7)">COMMODITIES // 1M</div>
-            <div id="chart-delta" class="mono">+1.47%</div>
-          </div>
-          <canvas id="chart"></canvas>
-        </div>
-        <div id="convo-box" class="box">
-          <div id="log"></div>
-          <div id="input-row" class="mono">
-            <span class="pr">&gt;</span>
-            <input id="cmd" placeholder="ask jarvis…" autocomplete="off">
-          </div>
-        </div>
+      <div id="d2-ask">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="cmd" placeholder="Ask Jarvis or tell it what to do..." autocomplete="off">
+        <kbd>Enter</kbd>
       </div>
-      <aside id="context-rail" aria-label="Active JARVIS context">
-        <section class="context-card context-primary">
-          <div class="context-label">ACTIVE CONTEXT</div>
-          <strong id="context-project">NO ACTIVE PROJECT</strong>
-          <p id="context-summary">JARVIS is ready for a new objective.</p>
-        </section>
-        <section class="context-card">
-          <div class="context-label">RUNTIME MATRIX</div>
-          <div class="context-row"><span>VOICE</span><b id="context-voice">READY</b></div>
-          <div class="context-row"><span>VISION</span><b id="context-vision">OFF</b></div>
-          <div class="context-row"><span>TASK</span><b id="context-task">IDLE</b></div>
-          <div class="context-row"><span>SELF-CHECK</span><b id="context-health">NOT RUN</b></div>
-        </section>
-        <section class="context-card context-actions">
-          <div class="context-label">QUICK DEPLOY</div>
-          <button class="context-action" data-command="Run the JARVIS self-check">Run system check</button>
-          <button class="context-action" data-command="Open the memory widget">Open memory</button>
-          <button class="context-action" data-command="Open the plugins widget">Inspect plugins</button>
-        </section>
-        <div class="context-orb-space" aria-hidden="true"></div>
-      </aside>
+    </div>
+
+    <div id="d2-grid">
+      <section class="d2-card" id="convo-box">
+        <header><b>Conversation</b><span id="d2-voice-chip" class="d2-chip">Ready</span></header>
+        <div id="log"></div>
+      </section>
+
+      <section class="d2-card" id="d2-actions">
+        <header><b>Quick actions</b></header>
+        <div class="d2-tiles">
+          <button class="d2-tile" data-command="What's on my calendar today?"><i>&#x1F4C5;</i>Calendar</button>
+          <button class="d2-tile" data-command="Check my email"><i>&#x2709;&#xFE0F;</i>Email</button>
+          <button class="d2-tile" data-command="What's the weather today?"><i>&#x26C5;</i>Weather</button>
+          <button class="d2-tile" data-command="What's on my screen?"><i>&#x1F5A5;&#xFE0F;</i>Screen</button>
+          <button class="d2-tile" data-command="What's the news?"><i>&#x1F4F0;</i>News</button>
+          <button class="d2-tile" data-command="Review your day"><i>&#x1F319;</i>Review day</button>
+          <button class="d2-tile" data-command="List your app skills"><i>&#x1F9E9;</i>App skills</button>
+          <button class="d2-tile" data-command="Run the JARVIS self-check"><i>&#x1FA7A;</i>Self-check</button>
+        </div>
+      </section>
+
+      <section class="d2-card" id="d2-today">
+        <header><b>Assignments</b><span class="d2-sub">from your Claude assignments folder</span></header>
+        <div id="d2-assign" class="d2-body">Nothing loaded yet.</div>
+      </section>
+
+      <section class="d2-card" id="news-box">
+        <header><b>Headlines</b><span class="d2-sub">BBC</span></header>
+        <div id="news-list" class="news-list"></div>
+      </section>
+
+      <section class="d2-card" id="chart-box">
+        <header><b id="chart-title">Markets</b><span id="chart-delta" class="d2-chip"></span></header>
+        <p class="d2-note">No market data yet. It shows up here once the live feed answers.</p>
+        <div id="chart-wrap"><canvas id="chart"></canvas></div>
+      </section>
+
+      <section class="d2-card" id="context-rail">
+        <header><b>System</b></header>
+        <div id="ticker" class="mono"></div>
+        <div class="d2-ctx">
+          <div class="d2-ctx-project"><span>Active project</span><strong id="context-project">No active project</strong><p id="context-summary">Ready for a new objective.</p></div>
+          <div class="d2-rows">
+            <div><span>Voice</span><b id="context-voice">Ready</b></div>
+            <div><span>Vision</span><b id="context-vision">Off</b></div>
+            <div><span>Task</span><b id="context-task">Idle</b></div>
+            <div><span>Self-check</span><b id="context-health">Not run</b></div>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -302,10 +315,11 @@
   <!-- widget menu + dock -->
   <div id="wmenu"></div>
   <div id="dock">
-    <button class="dock-btn" data-mode="core" title="Core" aria-label="Core"><span class="dock-icon">◉</span><span class="dock-label">CORE</span></button>
-    <button class="dock-btn" data-mode="ambient" title="Ambient" aria-label="Ambient"><span class="dock-icon">☾</span><span class="dock-label">AMBIENT</span></button>
-    <button class="dock-btn" data-mode="dash" title="Dashboard" aria-label="Dashboard"><span class="dock-icon">▤</span><span class="dock-label">COMMAND</span></button>
-    <button class="dock-btn" id="menu-btn" title="Widgets" aria-label="Widgets"><span class="dock-icon">＋</span><span class="dock-label">MODULES</span></button>
+    <button class="dock-btn" data-mode="core" title="Core" aria-label="Core"><span class="dock-icon">◉</span><span class="dock-label">Core</span></button>
+    <button class="dock-btn" data-mode="ambient" title="Ambient" aria-label="Ambient"><span class="dock-icon">☾</span><span class="dock-label">Ambient</span></button>
+    <button class="dock-btn" data-mode="dash" title="Dashboard" aria-label="Dashboard"><span class="dock-icon">▤</span><span class="dock-label">Dashboard</span></button>
+    <button class="dock-btn" id="menu-btn" title="Widgets" aria-label="Widgets"><span class="dock-icon">＋</span><span class="dock-label">Widgets</span></button>
+    <button class="dock-btn" id="collapse-btn" title="Back to the orb (Esc)" aria-label="Close dashboard"><span class="dock-icon">⌄</span><span class="dock-label">Close</span></button>
   </div>
 </div>
 
@@ -321,25 +335,18 @@
     widgets: [],             // [{type,x,y,w,h,z,el}]
     menuOpen: false,
     assignmentsText: '',
-    infoTitle: 'INFO', infoText: '',
+    infoTitle: 'Details', infoText: '',
     mapTitle: '', mapUrl: '',
-    webTitle: 'WEB', webUrl: '',
+    webTitle: 'Web', webUrl: '',
     liveMap: { lat: 20, lng: 0, zoom: 2, markers: [] },
     panels: {},
     suspended: false,
     reducedMotion: false,
     animationIntensity: 1,
-    ticker: [
-      { label: 'S&P 500', value: '7,381.1', delta: '+0.4%', up: true },
-      { label: 'NASDAQ', value: '25,838.6', delta: '+1.2%', up: true },
-      { label: 'FTSE 100', value: '10,438.7', delta: '+0.1%', up: true },
-      { label: 'GOLD', value: '4,693.7', delta: '+0.8%', up: true },
-      { label: 'OIL WTI', value: '81.2', delta: '-0.3%', up: false },
-      { label: 'BTC', value: '204,551', delta: '+2.1%', up: true },
-      { label: 'ETH', value: '9,120', delta: '-0.6%', up: false },
-    ],
+    ticker: [],              // 2026-11-07: no fake numbers -- filled by sysinfo.start_ticker
+
     news: [
-      { title: 'Ask "what\'s the news" to load live headlines here', meta: 'JARVIS · READY' },
+      { title: 'Ask "what\'s the news" to load live headlines here', meta: 'Jarvis' },
     ],
   };
   let topZ = 30, level = 0;
@@ -364,12 +371,23 @@
     rw.style.transform = (S.mode !== 'ambient' && aside)
       ? 'translate(calc(50vw - 218px), calc(50vh - 210px)) scale(.32)'
       : 'translate(0px, 0px) scale(1)';
-    rw.style.opacity = S.mode === 'ambient' ? 0 : 1;
-    rw.style.pointerEvents = S.mode === 'ambient' ? 'none' : 'auto';
+    // 2026-11-07: in dashboard mode the shrunken ring sat on top of the
+    // Quick Deploy card; the header already shows the voice state, so hide it.
+    const hidden = !document.body.classList.contains('mini');  // 2026-11-08: each mode has its own orb now
+    rw.style.opacity = hidden ? 0 : 1;
+    rw.style.pointerEvents = hidden ? 'none' : 'auto';
   }
 
   function setMode(m) {
     if (!['ambient','core','dash'].includes(m)) return;
+    const run = () => applyMode(m);
+    if (m !== S.mode && document.startViewTransition && !S.reducedMotion && document.body.dataset.layout === 'full'
+        && !document.hidden) {
+      document.startViewTransition(() => { run(); if (window.jarvis && window.jarvis.drawOrbNow) window.jarvis.drawOrbNow(); });
+    } else run();
+  }
+
+  function applyMode(m) {
     S.mode = m;
     document.body.dataset.mode = m;
     for (const v of ['ambient','core','dash'])
@@ -379,15 +397,15 @@
     updateRing();
     document.querySelectorAll('.dock-btn[data-mode]').forEach(b =>
       b.classList.toggle('on', b.dataset.mode === m));
-    if (m === 'dash') { renderTicker(); renderNews(); setTimeout(() => $('cmd').focus(), 350); }
+    if (m === 'dash') { renderTicker(); renderNews(); setTimeout(() => $('cmd').focus(), 350);
+      if (window.jarvis && window.jarvis.kickOrb) window.jarvis.kickOrb(); }
   }
 
   function setVoice(v) {
     if (!stateLabels[v]) return;
     S.voice = v;
     const el = $('core-state');
-    el.textContent = stateLabels[v];
-    el.style.color = v === 'idle' ? 'rgba(190,215,240,.45)' : v === 'error' ? '#ff7777' : '#7cc2ff';
+    el.textContent = ({idle:'Ready',listening:'Listening\u2026',thinking:'Thinking\u2026',speaking:'Speaking\u2026',muted:'Muted',error:'Something went wrong'})[v] || '';
     const systemState = $('system-state');
     if (systemState) systemState.dataset.state = v;
     const systemStateText = $('system-state-text');
@@ -406,11 +424,11 @@
     const hm = pad(now.getHours()) + ':' + pad(now.getMinutes());
     const dt = DAYS[now.getDay()] + ' ' + now.getDate() + ' ' + MONTHS[now.getMonth()];
     $('ambient-clock').textContent = hm;
-    $('ambient-date').textContent = dt;
+    $('ambient-date').textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
     const headerClock = $('header-clock');
     if (headerClock) headerClock.textContent = hm;
     document.querySelectorAll('.w-clock-hm').forEach(el => el.textContent = hm);
-    document.querySelectorAll('.w-clock-dt').forEach(el => el.textContent = dt);
+    document.querySelectorAll('.w-clock-dt').forEach(el => el.textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }));
   }
   let clockTimer = null;
   function syncClockTimer() {
@@ -425,7 +443,8 @@
     const log = $('log');
     while (log.children.length >= 60) log.removeChild(log.firstChild);
     const d = document.createElement('div');
-    d.className = 'msg mono';
+    d.className = 'msg mono ' + (who === 'user' ? 'from-user' : 'from-ai');
+    if (who === 'user') text = String(text).replace(/^>\s*/, '');
     d.style.color = who === 'user' ? 'rgba(160,190,220,.75)' : '#cfe6fb';
     d.textContent = text;
     log.appendChild(d);
@@ -468,9 +487,10 @@
 
   // ─── ticker / news ─────────────────────────────────────
   function renderTicker() {
+    if (!S.ticker.length) { $('ticker').innerHTML = ''; return; }
     $('ticker').innerHTML = S.ticker.map(t =>
       '<div class="tick"><span class="lb">' + esc(t.label) + '</span><span class="vl">' + esc(t.value) +
-      '</span><span style="color:' + (t.up ? '#4dd08a' : '#ff6b6b') + '">' + esc(t.delta) + '</span></div>'
+      '</span><span style="color:' + (t.up ? 'var(--j-ok)' : 'var(--j-err)') + '">' + esc(t.delta) + '</span></div>'
     ).join('');
   }
   function renderNews(container) {
@@ -484,22 +504,39 @@
   }
 
   // ─── floating widgets ──────────────────────────────────
+  // 2026-11-08: a widget gallery like macOS -- plain names, a one-line purpose,
+  // grouped. Widgets Jarvis fills itself (map, web, camera, briefs) aren't in
+  // the gallery: opened empty by hand they'd only show a blank card.
   const widgetDefs = {
-    news:   { title: 'WORLD // NEWS', w: 380, h: 300 },
-    chart:  { title: 'COMMODITIES // 1M', w: 360, h: 220 },
-    feed:   { title: 'LIVE FEED', w: 460, h: 300 },
-    clock:  { title: 'CLOCK', w: 300, h: 160 },
-    assign: { title: 'ASSIGNMENTS // DUE', w: 380, h: 300 },
-    info:   { title: 'INFO', w: 520, h: 360 },
-    map:    { title: 'MAP', w: 560, h: 380 },
-    web:    { title: 'WEB', w: 760, h: 540 },
-    livemap:{ title: 'MAP // LIVE', w: 640, h: 470 },
-    camera: { title: 'CAMERA // LIVE', w: 520, h: 420 },
-    diagnostics: { title: 'SYSTEM // DIAGNOSTICS', w: 720, h: 560 },
-    memory: { title: 'MEMORY // CONTINUITY', w: 760, h: 580 },
-    plugins: { title: 'PLUGINS // HEALTH', w: 700, h: 520 },
-    settings: { title: 'SETTINGS // UI', w: 650, h: 540 },
+    clock:  { title: 'Clock', w: 300, h: 168, group: 'Everyday', icon: 'clock', desc: 'Time and date at a glance.' },
+    news:   { title: 'News', w: 380, h: 320, group: 'Everyday', icon: 'news', desc: 'Latest headlines.' },
+    assign: { title: 'Assignments', w: 380, h: 320, group: 'Everyday', icon: 'check', desc: 'What\'s due from your classes.' },
+    chart:  { title: 'Markets', w: 380, h: 240, group: 'Everyday', icon: 'chart', desc: 'Live prices when Jarvis has them.' },
+    diagnostics: { title: 'Diagnostics', w: 720, h: 560, group: 'System', icon: 'pulse', desc: 'Health of voice, memory and tools.' },
+    memory: { title: 'Memory', w: 760, h: 580, group: 'System', icon: 'brain', desc: 'What Jarvis remembers.' },
+    plugins: { title: 'Plugins', w: 700, h: 520, group: 'System', icon: 'puzzle', desc: 'Add-ons and their permissions.' },
+    settings: { title: 'Settings', w: 650, h: 540, group: 'System', icon: 'gear', desc: 'Look, motion and orb placement.' },
+    feed:   { title: 'Live feed', w: 460, h: 300, hidden: true },
+    info:   { title: 'Details', w: 520, h: 360, hidden: true },
+    map:    { title: 'Map', w: 560, h: 380, hidden: true },
+    web:    { title: 'Web', w: 760, h: 540, hidden: true },
+    livemap:{ title: 'Map', w: 640, h: 470, hidden: true },
+    camera: { title: 'Camera', w: 520, h: 420, hidden: true },
   };
+  const W_ICONS = {
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    news: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M8 9.5h8M8 12.5h8M8 15.5h5"/>',
+    check: '<rect x="4.5" y="4.5" width="15" height="15" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+    chart: '<path d="M4 17l5-5 3.5 3.5L20 8"/><path d="M15 8h5v5"/>',
+    pulse: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
+    brain: '<path d="M9 5a3 3 0 0 0-3 3 3 3 0 0 0-1 5.5A3 3 0 0 0 9 19h1V5H9zM15 5a3 3 0 0 1 3 3 3 3 0 0 1 1 5.5A3 3 0 0 1 15 19h-1V5h1z"/>',
+    puzzle: '<path d="M10 4h4v3a2 2 0 1 0 0 0h3v4h-1a2 2 0 1 0 0 4h1v4H7v-4H6a2 2 0 1 1 0-4h1V7h3z"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>',
+  };
+  const wIcon = (k) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (W_ICONS[k] || W_ICONS.news) + '</svg>';
+  const W_CLOSE = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  let chartHasData = false;
+
   let _leafletMap = null;   // the single live Leaflet instance (Block 10)
   const wCanvas = {};
 
@@ -546,20 +583,25 @@
       const cv = document.createElement('canvas');
       cv.style.cssText = 'flex:1;width:100%;min-height:0';
       body.appendChild(cv); wCanvas.chart = cv;
+      const note = document.createElement('div');
+      note.className = 'w-empty w-chart-empty';
+      note.textContent = 'No market data yet. Ask \u201chow\u2019s the market?\u201d';
+      body.appendChild(note);
+      body.classList.toggle('has-data', chartHasData);
     } else if (type === 'feed') {
       const d = document.createElement('div');
-      d.style.cssText = 'flex:1;display:flex;align-items:center;justify-content:center;color:rgba(170,200,230,.35);font-size:11px;letter-spacing:.2em';
-      d.textContent = 'NO FEED';
+      d.className = 'w-empty';
+      d.textContent = 'Nothing streaming right now.';
       body.appendChild(d);
     } else if (type === 'clock') {
       const d = document.createElement('div');
       d.style.cssText = 'flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px';
-      d.innerHTML = '<div class="w-clock-hm mono"></div><div class="w-clock-dt"></div>';
+      d.innerHTML = '<div class="w-clock-hm"></div><div class="w-clock-dt"></div>';
       body.appendChild(d); tickClock();
     } else if (type === 'assign') {
       const d = document.createElement('div');
       d.className = 'w-text w-assign-body';
-      d.textContent = S.assignmentsText || '(no assignments loaded yet)';
+      d.textContent = S.assignmentsText || 'No assignments loaded yet. Ask \u201cwhat\u2019s due this week?\u201d';
       body.appendChild(d);
     } else if (type === 'info') {
       const d = document.createElement('div');
@@ -646,18 +688,21 @@
     const ch = Math.min(centered ? Math.max(d.h, Math.round(window.innerHeight * .66)) : d.h, maxHeight, 720);
     const w = {
       type,
-      x: geo.x != null ? geo.x : (centered ? Math.round((window.innerWidth - cw) / 2) : 60 + n * 36),
-      y: geo.y != null ? geo.y : (centered ? Math.round((window.innerHeight - ch) / 2) - 20 : 70 + n * 36),
+      x: geo.x != null ? geo.x : (centered ? Math.round((window.innerWidth - cw) / 2) : freeSpot(cw, ch).x),
+      y: geo.y != null ? geo.y : (centered ? Math.round((window.innerHeight - ch) / 2) - 20 : freeSpot(cw, ch).y),
       w: geo.w != null ? geo.w : cw,
       h: geo.h != null ? geo.h : ch,
       z: ++topZ, el: null,
     };
     const el = document.createElement('div');
-    el.className = 'widget';
+    el.className = 'widget w-enter';
+    el.dataset.type = type;
     el.innerHTML =
-      '<div class="w-head"><div class="w-title w-title-' + type + '">' + esc(d.title) + '</div>' +
-      '<button class="w-close">✕</button></div>' +
-      '<div class="w-body"></div><div class="w-resize"></div>';
+      '<div class="w-head">' + (d.icon ? '<span class="w-icon">' + wIcon(d.icon) + '</span>' : '') +
+      '<div class="w-title w-title-' + type + '">' + esc(d.title) + '</div>' +
+      '<button class="w-close" title="Close (Esc)" aria-label="Close ' + esc(d.title) + '">' + W_CLOSE + '</button></div>' +
+      '<div class="w-body"></div><div class="w-resize" aria-hidden="true"></div>';
+    setTimeout(() => el.classList.remove('w-enter'), 400);
     $('widgets').appendChild(el);
     buildWidgetBody(type, el.querySelector('.w-body'));
     w.el = el;
@@ -679,11 +724,25 @@
     w.el.style.zIndex = w.z;
   }
 
+  // First free spot for a new widget: a column down the right edge, then the
+  // next column left, so widgets never pile on top of each other.
+  function freeSpot(w, h) {
+    const M = 24, top = 88, bottom = window.innerHeight - 96;
+    const hits = (x, y) => S.widgets.some(o => x < o.x + o.w + 12 && x + w + 12 > o.x && y < o.y + o.h + 12 && y + h + 12 > o.y);
+    for (let x = window.innerWidth - w - M; x >= M; x -= 16)
+      for (let y = top; y + h <= bottom; y += 16)
+        if (!hits(x, y)) return { x, y };
+    const n = S.widgets.length;
+    return { x: 60 + n * 32, y: top + n * 32 };
+  }
+
   function closeWidget(type) {
     const i = S.widgets.findIndex(w => w.type === type);
     if (i < 0) return;
     const closing = S.widgets[i];
-    closing.el.remove();
+    const node = closing.el;
+    if (!S.reducedMotion && !closing.isApp) { node.classList.add('w-leave'); setTimeout(() => node.remove(), 180); }
+    else node.remove();
     if (type === 'chart') delete wCanvas.chart;
     if (type === 'livemap' && _leafletMap) { try { _leafletMap.remove(); } catch (e) {} _leafletMap = null; }
     S.widgets.splice(i, 1);
@@ -704,12 +763,25 @@
     const sx = e.clientX, sy = e.clientY, x0 = w.x, y0 = w.y, w0 = w.w, h0 = w.h;
     const move = (ev) => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
-      if (resize) { w.w = Math.max(220, w0 + dx); w.h = Math.max(120, h0 + dy); }
-      else { w.x = Math.max(0, x0 + dx); w.y = Math.max(0, y0 + dy); }
+      // 2026-11-08: snap to an 8 px grid and to the screen edges, stay on screen
+      const G = 8, M = 16, VW = window.innerWidth, VH = window.innerHeight;
+      const snap = (v) => Math.round(v / G) * G;
+      if (resize) {
+        w.w = Math.min(VW - w.x - M, Math.max(220, snap(w0 + dx)));
+        w.h = Math.min(VH - w.y - M, Math.max(120, snap(h0 + dy)));
+      } else {
+        let x = snap(x0 + dx), y = snap(y0 + dy);
+        x = Math.min(Math.max(M, x), VW - w.w - M);
+        y = Math.min(Math.max(72, y), VH - Math.min(w.h, 120) - M);
+        if (x - M < 24) x = M; if (VW - (x + w.w) - M < 24) x = VW - w.w - M;
+        w.x = x; w.y = y;
+      }
+      w.el.classList.add('w-dragging');
       applyGeom(w);
       if (w.isApp) scheduleAppGeo(w);   // keep the native window glued while dragging
     };
     const up = () => {
+      w.el.classList.remove('w-dragging');
       window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
       if (w.isApp) reportAppGeo(w);      // final exact position on drop
       else notifyWidget(w, 'update');
@@ -743,10 +815,9 @@
     el.className = 'widget';
     el.innerHTML =
       '<div class="w-head"><div class="w-title">' + esc(name) + '</div>' +
-      '<button class="w-close">✕</button></div>' +
+      '<button class="w-close" title="Close" aria-label="Close ' + esc(name) + '">' + W_CLOSE + '</button></div>' +
       '<div class="w-body" style="padding:0;position:relative;background:transparent">' +
-      '<div class="w-apploading" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;' +
-      'color:rgba(170,200,230,.5);font-size:12px;letter-spacing:.18em">EMBEDDING ' + esc(String(name).toUpperCase()) + '…</div>' +
+      '<div class="w-apploading w-empty" style="position:absolute;inset:0">Opening ' + esc(String(name)) + '\u2026</div>' +
       '</div><div class="w-resize"></div>';
     $('widgets').appendChild(el);
     wobj.el = el; S.widgets.push(wobj); applyGeom(wobj);
@@ -770,7 +841,7 @@
   function buildLeaflet(holder) {
     if (!window.L) {
       holder.innerHTML = '<div style="height:100%;display:flex;align-items:center;justify-content:center;' +
-        'color:rgba(170,200,230,.45);font-size:12px;letter-spacing:.15em">MAP ENGINE OFFLINE</div>';
+        'color:var(--j-faint);font-size:var(--t-callout)">The map couldn\u2019t load (no internet?).</div>';
       return;
     }
     try {
@@ -782,23 +853,27 @@
       _leafletMap = map;
       setTimeout(() => map.invalidateSize(), 60);
     } catch (e) {
-      holder.innerHTML = '<div style="padding:14px;color:#ff9c9c;font-size:12px">Map failed: ' + esc(String(e)) + '</div>';
+      holder.innerHTML = '<div style="padding:16px;color:var(--j-err);font-size:var(--t-footnote)">Map failed: ' + esc(String(e)) + '</div>';
     }
   }
 
   // ─── widget menu + dock ────────────────────────────────
   function renderMenu() {
-    $('wmenu').innerHTML = Object.keys(widgetDefs).map(type => {
-      const open = S.widgets.some(w => w.type === type);
-      return '<button class="wm-btn" data-type="' + type + '" style="color:' +
-        (open ? '#7cc2ff' : 'rgba(180,205,230,.6)') + '">' +
-        '<span style="width:12px;font-size:10px">' + (open ? '●' : '○') + '</span>' +
-        esc(widgetDefs[type].title) + '</button>';
-    }).join('');
+    const groups = {};
+    Object.keys(widgetDefs).forEach(t => { const d = widgetDefs[t]; if (!d.hidden) (groups[d.group] = groups[d.group] || []).push(t); });
+    $('wmenu').innerHTML = '<div class="wm-head"><b>Widgets</b><span>Click to add or remove. Drag a widget by its title.</span></div>' +
+      Object.entries(groups).map(([g, types]) => '<div class="wm-group">' + esc(g) + '</div><div class="wm-grid">' +
+        types.map(type => {
+          const d = widgetDefs[type], open = S.widgets.some(w => w.type === type);
+          return '<button class="wm-btn' + (open ? ' on' : '') + '" data-type="' + type + '" aria-pressed="' + open + '">' +
+            '<span class="wm-icon">' + wIcon(d.icon) + '</span><span class="wm-copy"><b>' + esc(d.title) + '</b><small>' + esc(d.desc) + '</small></span>' +
+            '<span class="wm-state">' + (open ? 'On' : 'Add') + '</span></button>';
+        }).join('') + '</div>').join('');
     $('wmenu').querySelectorAll('.wm-btn').forEach(b =>
       b.addEventListener('click', () => {
         const t = b.dataset.type;
         S.widgets.some(w => w.type === t) ? closeWidget(t) : openWidget(t);
+        S.menuOpen = true; $('wmenu').classList.add('open'); renderMenu();
       }));
     const on = S.menuOpen;
     const mb = $('menu-btn');
@@ -944,8 +1019,8 @@
   let animationFrame = null;
   function drawFrame() {
     const t = ((performance.now() - t0) / 1000) * S.animationIntensity;
-    if (S.mode !== 'ambient') drawRing($('ring'), t);
-    if (S.mode === 'ambient') drawSphere($('sphere'), t);
+    // 2026-11-08: the orb (companion.js) replaced the HUD ring and sphere; the ring only remains for the pinned mini widget
+    if (document.body.classList.contains('mini')) drawRing($('ring'), t);
     if (S.mode === 'dash') drawChart($('chart'), t);
     if (wCanvas.chart && wCanvas.chart.isConnected) drawChart(wCanvas.chart, t);
   }
@@ -990,12 +1065,14 @@
       if (Array.isArray(series) && series.length > 1) {
         const min = Math.min(...series), max = Math.max(...series), span = (max - min) || 1;
         chartData = series.map(v => 0.08 + 0.84 * (v - min) / span);
+        chartHasData = true;
+        document.querySelectorAll('.widget .w-body').forEach(b => { if (b.querySelector('.w-chart-empty')) b.classList.add('has-data'); });
       }
-      if (label) { const t = $('chart-title'); if (t) t.textContent = String(label).toUpperCase(); }
+      if (label) { const t = $('chart-title'); if (t) t.textContent = String(label); }
       const dl = $('chart-delta');
       if (dl && delta != null) {
         dl.textContent = String(delta);
-        dl.style.color = (up === false) ? '#ff6b6b' : '#4dd08a';
+        dl.style.color = (up === false) ? 'var(--j-err)' : 'var(--j-ok)';
       }
     },
     clearLog: () => { $('log').innerHTML = ''; },
@@ -1065,7 +1142,8 @@
     setKiosk: (value) => { document.body.dataset.kiosk = Boolean(value) ? 'true' : 'false'; },
     setSuspended: (value) => { S.suspended = Boolean(value); syncAnimation(); },
     setReducedMotion: (value) => {
-      S.reducedMotion = Boolean(value);
+      // Jarvis's setting OR Windows' own "Animation effects: off" (2026-11-08)
+      S.reducedMotion = Boolean(value) || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       document.body.classList.toggle('reduced-motion', S.reducedMotion);
       syncAnimation();
     },
@@ -1082,17 +1160,17 @@
     },
     setAssignments: (text) => {
       S.assignmentsText = text || '';
-      document.querySelectorAll('.w-assign-body').forEach(el => el.textContent = S.assignmentsText || '(no assignments)');
+      document.querySelectorAll('.w-assign-body').forEach(el => el.textContent = S.assignmentsText || 'No assignments found.');
     },
     setInfo: (title, tag, text) => {
-      S.infoTitle = ((title || 'INFO') + (tag ? ' // ' + tag : '')).toUpperCase();
+      S.infoTitle = (title || 'Details') + (tag ? ' \u00b7 ' + tag : '');
       S.infoText = text || '';
       openWidget('info');
       document.querySelectorAll('.w-title-info').forEach(el => el.textContent = S.infoTitle);
       document.querySelectorAll('.w-info-body').forEach(el => el.textContent = S.infoText);
     },
     setMap: (title, dataUrl) => {
-      S.mapTitle = (title || 'MAP').toUpperCase();
+      S.mapTitle = title || 'Map';
       S.mapUrl = dataUrl || '';
       openWidget('map');
       document.querySelectorAll('.w-title-map').forEach(el => el.textContent = S.mapTitle);
@@ -1100,17 +1178,17 @@
     },
     showWebsite: (url, title) => {
       S.webUrl = url || '';
-      S.webTitle = ((title || 'WEB')).toUpperCase();
+      S.webTitle = title || 'Web';
       openWidget('web');
       document.querySelectorAll('.w-title-web').forEach(el => el.textContent = S.webTitle);
       document.querySelectorAll('.w-webframe').forEach(el => { if (S.webUrl) el.src = S.webUrl; });
     },
     setLiveMap: (lat, lng, zoom, markers, title) => {
       S.liveMap = { lat: lat, lng: lng, zoom: zoom || 13, markers: markers || [] };
-      S.mapTitle = (title || 'MAP // LIVE');
+      S.mapTitle = title || 'Map';
       const existing = S.widgets.find(w => w.type === 'livemap');
       openWidget('livemap');   // builds the map on first open (reads S.liveMap)
-      document.querySelectorAll('.w-title-livemap').forEach(el => el.textContent = String(S.mapTitle).toUpperCase());
+      document.querySelectorAll('.w-title-livemap').forEach(el => el.textContent = String(S.mapTitle));
       if (existing && _leafletMap) {   // already open -- fly there + refresh markers
         _leafletMap.eachLayer(l => { if (l instanceof L.Marker) _leafletMap.removeLayer(l); });
         _leafletMap.setView([lat, lng], zoom || 13);
@@ -1164,5 +1242,14 @@
   }
 })();
 </script>
+<link rel="stylesheet" href="ui_system/tokens.css">
+<link rel="stylesheet" href="ui_system/dashboard.css">
+<link rel="stylesheet" href="ui_system/companion.css">
+<link rel="stylesheet" href="ui_system/modes.css">
+<link rel="stylesheet" href="ui_system/widgets.css">
+<script src="ui_system/companion.js"></script>
+<script src="ui_system/dashboard.js"></script>
+<script src="ui_system/modes.js"></script>
+<script src="ui_system/widgets.js"></script>
 </body>
 </html>

@@ -113,7 +113,29 @@ class ProviderRouter:
         )
         try:
             future = executor.submit(provider.generate, request)
-            return future.result(timeout=timeout)
+            try:
+                return future.result(timeout=timeout)
+            except FutureTimeout:
+                # 2026-10-08 (live log 18:40-18:46): a computer-use run is a
+                # legitimately long tool call. The router gave up at 300 s and
+                # said "I stopped waiting" while the run kept clicking on the
+                # screen. While one is active, keep waiting (bounded by its own
+                # 15-minute limit) instead of orphaning it.
+                try:
+                    import computer_use
+                    extra = computer_use.MAX_SECONDS + 120
+                except Exception:
+                    computer_use = None
+                    extra = 0
+                waited = 0.0
+                while computer_use is not None and computer_use.is_running() and waited < extra:
+                    try:
+                        return future.result(timeout=5.0)
+                    except FutureTimeout:
+                        waited += 5.0
+                if future.done():
+                    return future.result()
+                raise
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
 

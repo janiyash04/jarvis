@@ -75,6 +75,14 @@ def default_resolver(spec: ToolSpec) -> Callable[..., object]:
     return function
 
 
+def _denial_count() -> int:
+    try:
+        import voice
+        return int(getattr(voice, "confirmation_denials", 0))
+    except Exception:
+        return 0
+
+
 def default_authorizer(spec: ToolSpec, arguments: dict) -> AuthorizationDecision:
     """Authorize through the existing security runtime.
 
@@ -174,6 +182,19 @@ def default_verifier(
 
     if spec.verification == "typed_text":
         return _verify_typed_text(spec, arguments)
+
+    if spec.verification in ("screen_check", "window_closed", "readback"):
+        # 2026-10-08 computer use: the tool itself re-captures the screen
+        # after the model claims "done" and has a separate check judge
+        # whether the goal is VISIBLY accomplished. Its "verified" flag is
+        # that judgement -- never the acting model's own claim.
+        if not isinstance(raw_result, dict) or "verified" not in raw_result:
+            return False, {"reason": "no screen check was reported"}
+        return True, {
+            "source": "final_screenshot",
+            "verified": bool(raw_result.get("verified")),
+            "message": str(raw_result.get("message", ""))[:200],
+        }
 
     if spec.verification == "file_absent":
         # A delete is verified by the file NOT being there afterwards. This
@@ -459,6 +480,22 @@ class ToolGateway:
             attempt=attempt,
         )
 
+        # 2026-10-23 (eval): after the owner said NO to run_command, the model
+        # asked again with a different command five times in one request.
+        # A refusal holds for the rest of the request.
+        if spec.requires_confirmation and any(
+            r.tool_name == spec.name and r.state is ActionState.DENIED and r is not record
+            for r in ledger.records()
+        ):
+            return ledger.finish(
+                record,
+                state=ActionState.DENIED,
+                message=f"The owner already declined {spec.name} in this request. Don't ask again; "
+                        "use a different tool or tell them what you can't do.",
+                error_code="USER_DECLINED",
+                verification_strategy=spec.verification,
+            )
+
         if errors:
             # Include the signature. Without it the model only learns that it
             # was wrong, not what right looks like, and retries the same shape.
@@ -533,6 +570,7 @@ class ToolGateway:
             )
 
         started = time.perf_counter()
+        denials_before = _denial_count()
         executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix=f"tool-{spec.name}"
         )
@@ -589,6 +627,20 @@ class ToolGateway:
                 state=ActionState.CANCELLED,
                 message=f"{spec.name} completed but the turn was cancelled.",
                 error_code="CANCELLED",
+                data=_safe_data(raw),
+                duration_ms=duration_ms,
+                verification_strategy=spec.verification,
+            )
+
+        # 2026-10-11 (eval): a tool whose own confirmation the user DECLINED
+        # returned normally and was logged "succeeded_unverified" -- the
+        # ledger said it ran when it had been refused. Record the refusal.
+        if _denial_count() > denials_before:
+            return ledger.finish(
+                record,
+                state=ActionState.DENIED,
+                message=f"You declined, so {spec.name} was not carried out.",
+                error_code="USER_DECLINED",
                 data=_safe_data(raw),
                 duration_ms=duration_ms,
                 verification_strategy=spec.verification,

@@ -1,0 +1,11 @@
+# Optional: deploy from the command line instead of the dashboard.
+#   npx wrangler d1 create jarvis-relay   (paste the database_id below)
+#   npx wrangler deploy
+name = "jarvis-relay"
+main = "worker.js"
+compatibility_date = "2026-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "jarvis-relay"
+database_id = "PASTE-ID-HERE"

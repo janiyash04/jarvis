@@ -63,7 +63,8 @@ def _write_code(task: str, prior_code: str = "", error: str = "") -> str | None:
     try:
         import config
         from google import genai
-        client = genai.Client(api_key=config.GEMINI_API_KEY)
+        import genai_factory
+        client = genai_factory.make_client(90.0)
         resp = client.models.generate_content(model="gemini-3.1-flash-lite", contents=prompt)
         code = (resp.text or "").strip()
         return _strip_fences(code) or None

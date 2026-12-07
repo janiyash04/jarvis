@@ -44,6 +44,14 @@ _STOPWORDS = {
 }
 
 
+# Only commands that DO something can be a routine worth offering.
+_ACTION_VERBS = {
+    "open", "launch", "start", "play", "check", "show", "read", "run", "pull",
+    "turn", "set", "put", "brief", "briefing", "lock", "mute", "pause", "resume",
+    "close", "search", "find", "remind", "email", "text", "send", "summarize",
+}
+
+
 def _normalize(text: str) -> str:
     """Collapses phrasings to a stable signature so 'can you open vs code please'
     and 'open vs code' group together. First few significant tokens."""
@@ -69,6 +77,17 @@ def _load_events():
         return []
     events = []
     for text, created in rows:
+        text = (text or "").strip()
+        # 2026-10-25: Telegram messages answered by the cloud while the PC was
+        # off, slash commands and plain chat are not routines. JARVIS was
+        # offering "Around this time you usually (via Telegram while the PC
+        # was off) /wake. Shall I?" -- twice in two minutes.
+        if text.startswith("(") or text.startswith("/"):
+            continue
+        first = next((w for w in re.sub(r"[^\w\s]", " ", text.lower()).split()
+                      if w not in _STOPWORDS), "")
+        if first not in _ACTION_VERBS:
+            continue
         dt = _parse_utc_to_local(created)
         if dt is None:
             continue
@@ -196,6 +215,7 @@ def what_do_i_usually_do(time_of_day: str = "") -> str:
 
 # ── once-per-session startup offer ───────────────────────────────────────
 _offered = False
+_spoken_offers: set = set()  # mind.proactive_suggestion() won't repeat these
 
 
 def startup_offer(speak) -> None:
@@ -208,6 +228,7 @@ def startup_offer(speak) -> None:
     if not preds:
         return
     _offered = True
+    _spoken_offers.update(p[0] for p in preds)
     lead = _spoken_list([p[0] for p in preds])
     line = f"Good to see you. Around this time you usually {lead}. Shall I set that up?"
     try:

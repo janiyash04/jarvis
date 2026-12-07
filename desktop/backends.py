@@ -92,6 +92,15 @@ class WindowsWindowBackend:
             user32.ShowWindow(handle, 5)  # SW_SHOW
         user32.BringWindowToTop(handle)
         user32.SetForegroundWindow(handle)
+        if int(user32.GetForegroundWindow()) != handle:
+            # 2026-10-30: Windows refuses SetForegroundWindow from a background
+            # process (Jarvis runs hidden), so "open Chrome" found the window
+            # but left it BEHIND -- "It's up" / "No it's not". A synthetic Alt
+            # tap lifts the foreground lock; then retry once.
+            user32.keybd_event(0x12, 0, 0, 0)
+            user32.keybd_event(0x12, 0, 2, 0)
+            user32.SetForegroundWindow(handle)
+            user32.BringWindowToTop(handle)
         return int(user32.GetForegroundWindow()) == handle
 
 

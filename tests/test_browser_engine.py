@@ -80,12 +80,22 @@ class BrowserPolicyAndNavigationTests(unittest.TestCase):
         embedded = MockBrowserAdapter(BrowserLocation.EMBEDDED, verified=False)
         external = MockBrowserAdapter(BrowserLocation.EXTERNAL, verified=True)
         manager = BrowserManager({"embedded": embedded, "external": external})
-        result = manager.navigate("https://example.com", preference="auto")
+        # the dashboard embed is only tried when asked for; it still falls back if unverified
+        result = manager.navigate("https://example.com", preference="embedded")
         self.assertEqual(result.status, ResultStatus.SUCCESS)
         self.assertEqual(result.location, BrowserLocation.EXTERNAL)
         self.assertEqual(result.metadata["fallback_from"], embedded.name)
         self.assertEqual(embedded.urls, ["https://example.com"])
         self.assertEqual(external.urls, ["https://example.com"])
+
+    def test_auto_navigation_uses_the_real_browser(self):
+        # 2026-12-03: websites open in the real browser, not inside the dashboard
+        embedded = MockBrowserAdapter(BrowserLocation.EMBEDDED, verified=True)
+        external = MockBrowserAdapter(BrowserLocation.EXTERNAL, verified=True)
+        manager = BrowserManager({"embedded": embedded, "external": external})
+        result = manager.navigate("https://example.com", preference="auto")
+        self.assertEqual(result.location, BrowserLocation.EXTERNAL)
+        self.assertEqual(embedded.urls, [])
 
     def test_redirect_is_recorded_but_not_exactly_verified(self):
         automated = MockBrowserAdapter(

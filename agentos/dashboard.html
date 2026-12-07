@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentOS</title>
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#262d36; --text:#e6e9ee; --dim:#8b949e; --acc:#5aa9ff;
+          --ok:#3fb950; --warn:#d29922; --bad:#f85149; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  a { color: var(--acc); text-decoration: none; } a:hover { text-decoration: underline; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; letter-spacing:.3px; }
+  .stat { color:var(--dim); font-size:13px; } .stat b { color:var(--text); }
+  main { display:grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap:16px; padding:16px 20px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.8px; color:var(--dim); margin:0 0 10px; }
+  textarea, input, select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px; font:inherit; }
+  textarea { min-height:70px; resize:vertical; }
+  .row { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  button { background:var(--acc); color:#06121f; border:0; border-radius:6px; padding:7px 12px; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button.bad { background:var(--bad); color:#fff; } button.ok { background:var(--ok); color:#04170a; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--dim); font-weight:500; font-size:12px; }
+  tr.click { cursor:pointer; } tr.click:hover { background:#1c232c; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; border:1px solid var(--line); }
+  .s-running { color:var(--acc); border-color:var(--acc); } .s-waiting { color:var(--warn); border-color:var(--warn); }
+  .s-done { color:var(--ok); border-color:var(--ok); } .s-failed, .s-killed { color:var(--bad); border-color:var(--bad); }
+  .s-pending { color:var(--dim); }
+  .goal { max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  pre { font-family:var(--mono); font-size:12px; white-space:pre-wrap; word-break:break-word; margin:0; }
+  .log { max-height:340px; overflow:auto; font-family:var(--mono); font-size:12px; }
+  .log div { padding:2px 0; border-bottom:1px dashed #1f252d; }
+  .k { color:var(--acc); } .dim { color:var(--dim); }
+  .approval { border:1px solid var(--warn); border-radius:8px; padding:10px; margin-bottom:8px; }
+  .msg { border-left:3px solid var(--line); padding:6px 10px; margin:8px 0; }
+  .msg.user { border-color:var(--acc); } .msg.assistant { border-color:var(--ok); } .msg.tool { border-color:var(--warn); }
+  #detail { display:none; }
+  .diff { max-height:360px; overflow:auto; background:var(--bg); padding:8px; border-radius:6px; }
+  .diff .add { color:var(--ok); } .diff .del { color:var(--bad); }
+  .empty { color:var(--dim); font-style:italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚙︎ AgentOS</h1>
+  <span class="stat" id="stats">connecting…</span>
+</header>
+<main>
+  <div>
+    <section>
+      <h2>New process</h2>
+      <textarea id="goal" placeholder="Goal, e.g. Research the 3 best free vector databases and write a comparison to notes/vectordb.md"></textarea>
+      <div class="row">
+        <select id="profile" style="max-width:200px"></select>
+        <input id="priority" type="number" min="0" max="9" value="5" style="max-width:80px" title="priority (0 = highest)">
+        <button onclick="spawn()">Spawn</button>
+      </div>
+    </section>
+    <section id="approvalsBox">
+      <h2>Approvals</h2>
+      <div id="approvals"><div class="empty">Nothing waiting.</div></div>
+    </section>
+    <section>
+      <h2>Processes</h2>
+      <table><thead><tr><th>PID</th><th>Profile</th><th>State</th><th>Steps</th><th>Goal</th></tr></thead>
+      <tbody id="procs"></tbody></table>
+    </section>
+    <section id="detail">
+      <div class="row" style="justify-content:space-between;margin:0 0 8px">
+        <h2 id="detailTitle" style="margin:0"></h2>
+        <span><button class="bad" id="killBtn">Kill</button> <button class="ghost" onclick="closeDetail()">Close</button></span>
+      </div>
+      <div id="detailBody"></div>
+    </section>
+  </div>
+  <div>
+    <section>
+      <h2>Audit log</h2>
+      <div class="log" id="logs"></div>
+    </section>
+    <section>
+      <h2>Memory</h2>
+      <div class="row" style="margin-top:0"><input id="memq" placeholder="search memory"><button class="ghost" onclick="loadMemory()">Search</button></div>
+      <div id="memory" style="margin-top:8px"></div>
+    </section>
+    <section>
+      <h2>Workspace</h2>
+      <div id="files"></div>
+      <pre id="fileView" style="margin-top:8px;max-height:300px;overflow:auto"></pre>
+    </section>
+  </div>
+</main>
+<script>
+let TOKEN = new URLSearchParams(location.search).get("token") || "";
+try { if (!TOKEN) TOKEN = localStorage.getItem("agentos_token") || ""; else localStorage.setItem("agentos_token", TOKEN); } catch (e) {}
+let openPid = null, lastLogId = 0;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", ...(TOKEN ? { Authorization: "Bearer " + TOKEN } : {}) } });
+  if (r.status === 401) { TOKEN = prompt("AgentOS token") || ""; try { localStorage.setItem("agentos_token", TOKEN); } catch (e) {} throw new Error("auth"); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+const pill = s => `<span class="pill s-${esc(s)}">${esc(s)}</span>`;
+const t = ts => new Date(ts * 1000).toLocaleTimeString();
+
+async function loadProfiles() {
+  const ps = await api("/api/profiles");
+  $("profile").innerHTML = ps.map(p => `<option value="${esc(p.name)}" title="${esc(p.description)}">${esc(p.name)}</option>`).join("");
+}
+async function spawn() {
+  const goal = $("goal").value.trim(); if (!goal) return;
+  try {
+    const r = await api("/api/processes", { method: "POST", body: JSON.stringify({ goal, profile: $("profile").value, priority: +$("priority").value }) });
+    $("goal").value = ""; refresh(); openDetail(r.pid);
+  } catch (e) { alert(e.message); }
+}
+async function refresh() {
+  try {
+    const [s, procs, appr] = await Promise.all([api("/api/stats"), api("/api/processes?limit=100"), api("/api/approvals")]);
+    const c = s.processes;
+    $("stats").innerHTML = `model <b>${esc(s.model)}</b> · running <b>${s.running_slots}/${s.max_concurrent}</b> · waiting <b>${c.waiting||0}</b> · done <b>${c.done||0}</b> · failed <b>${(c.failed||0)+(c.killed||0)}</b> · tokens <b>${(s.tokens.input+s.tokens.output).toLocaleString()}</b>`;
+    $("procs").innerHTML = procs.map(p => `<tr class="click" onclick="openDetail(${p.pid})"><td>${p.pid}${p.parent ? `<span class="dim"> ←${p.parent}</span>` : ""}</td><td>${esc(p.profile)}</td><td>${pill(p.state)}</td><td>${p.steps}</td><td class="goal" title="${esc(p.goal)}">${esc(p.goal)}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">No processes yet.</td></tr>`;
+    $("approvals").innerHTML = appr.map(a => `<div class="approval"><b>pid ${a.pid}</b> wants to run <span class="k">${esc(a.tool)}</span><pre>${esc(JSON.stringify(a.args, null, 2))}</pre><div class="row"><button class="ok" onclick="decide(${a.id},true)">Approve</button><button class="bad" onclick="decide(${a.id},false)">Deny</button></div></div>`).join("") || `<div class="empty">Nothing waiting.</div>`;
+    $("approvalsBox").style.borderColor = appr.length ? "var(--warn)" : "";
+    const logs = await api(`/api/logs?after_id=${lastLogId}&limit=200`);
+    if (logs.length) {
+      lastLogId = logs[logs.length - 1].id;
+      const box = $("logs"), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+      box.insertAdjacentHTML("beforeend", logs.map(l => `<div><span class="dim">${t(l.ts)}</span> ${l.pid ? "pid " + l.pid + " " : ""}<span class="k">${esc(l.kind)}</span> ${esc(JSON.stringify(l.data).slice(0, 300))}</div>`).join(""));
+      while (box.children.length > 500) box.removeChild(box.firstChild);
+      if (atBottom) box.scrollTop = box.scrollHeight;
+    }
+    if (openPid) renderDetail(openPid);
+  } catch (e) { if (e.message !== "auth") $("stats").textContent = "offline: " + e.message; }
+}
+async function decide(id, approve) { await api(`/api/approvals/${id}`, { method: "POST", body: JSON.stringify({ approve }) }); refresh(); }
+function openDetail(pid) { openPid = pid; $("detail").style.display = "block"; renderDetail(pid); $("detail").scrollIntoView({ behavior: "smooth" }); }
+function closeDetail() { openPid = null; $("detail").style.display = "none"; }
+async function renderDetail(pid) {
+  const p = await api(`/api/processes/${pid}`);
+  $("detailTitle").innerHTML = `Process ${p.pid} · ${esc(p.profile)} ${pill(p.state)}`;
+  $("killBtn").style.display = ["done","failed","killed"].includes(p.state) ? "none" : "";
+  $("killBtn").onclick = async () => { await api(`/api/processes/${pid}/kill`, { method: "POST" }); refresh(); };
+  let h = `<div class="msg user"><b>Goal</b><pre>${esc(p.goal)}</pre></div>`;
+  if (p.result) h += `<div class="msg assistant"><b>Result</b><pre>${esc(p.result)}</pre></div>`;
+  if (p.error) h += `<div class="msg tool"><b>Error</b><pre>${esc(p.error)}</pre></div>`;
+  if (p.children.length) h += `<p class="dim">Children: ${p.children.map(c => `<a href="#" onclick="openDetail(${c.pid});return false">${c.pid}</a> ${pill(c.state)}`).join(" ")}</p>`;
+  if (p.profile && (await api("/api/profiles")).find(x => x.name === p.profile)?.workspace === "isolated") {
+    const d = await api(`/api/processes/${pid}/diff`);
+    if (d.diff) h += `<details open><summary class="dim">Pending changes (private workspace): ${esc(d.summary)}</summary><pre class="diff">${d.diff.split("\n").map(l => `<span class="${l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}">${esc(l)}</span>`).join("\n")}</pre></details>`;
+  }
+  h += `<details><summary class="dim">Transcript (${p.messages.length} messages)</summary>` + p.messages.map(m => {
+    const calls = (m.tool_calls || []).map(c => `→ <span class="k">${esc(c.name)}</span>(${esc(JSON.stringify(c.args)).slice(0, 600)})`).join("<br>");
+    return `<div class="msg ${esc(m.role)}"><span class="dim">${esc(m.role)}${m.name ? " · " + esc(m.name) : ""}</span><pre>${esc((m.content || "").slice(0, 4000))}</pre>${calls}</div>`;
+  }).join("") + `</details>`;
+  $("detailBody").innerHTML = h;
+}
+async function loadMemory() {
+  const q = $("memq").value.trim();
+  const ms = await api("/api/memory?k=20" + (q ? "&q=" + encodeURIComponent(q) : ""));
+  $("memory").innerHTML = ms.map(m => `<div class="msg"><span class="dim">#${m.id} ${esc(m.tags || "")}</span><pre>${esc(m.content)}</pre></div>`).join("") || `<div class="empty">No memories.</div>`;
+}
+async function loadFiles() {
+  const fs = await api("/api/files");
+  $("files").innerHTML = fs.filter(f => !f.endsWith("/")).map(f => `<div><a href="#" onclick="viewFile('${esc(f).replace(/'/g, "\\'")}');return false">${esc(f)}</a></div>`).join("") || `<div class="empty">Empty.</div>`;
+}
+async function viewFile(path) { const r = await api("/api/files/read?path=" + encodeURIComponent(path)); $("fileView").textContent = r.content; }
+loadProfiles().catch(() => {}); refresh(); loadMemory().catch(() => {}); loadFiles().catch(() => {});
+const startPid = +new URLSearchParams(location.search).get("pid"); if (startPid) openDetail(startPid);
+setInterval(refresh, 2000); setInterval(() => { loadFiles().catch(() => {}); }, 10000);
+</script>
+</body>
+</html>

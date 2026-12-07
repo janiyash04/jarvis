@@ -179,6 +179,17 @@ def type_text(text: str, target_window: int = 0, interval: float = 0.02) -> str:
 
     manager = get_desktop_manager()
 
+    # 2026-10-09 (live log: "Typing was skipped because no verified target
+    # window was supplied", twice in one turn): the model kept forgetting the
+    # handle. With none given, use the window that's actually in front -- the
+    # console/JARVIS checks below still refuse the wrong ones.
+    if not target_window:
+        try:
+            active = manager.windows.get_active_window()
+            target_window = int(getattr(active, "handle", 0) or 0)
+        except Exception:
+            target_window = 0
+
     # 2026-09-08 (diagnostic-verified): every keystroke method works, and every
     # one of them typed into cmd.exe, because the console JARVIS was launched
     # from still had focus. A handle for the console passes the "verified

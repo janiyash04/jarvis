@@ -158,7 +158,9 @@ class GeminiModelClient:
         import config as app_config
         from google import genai
 
-        return genai.Client(api_key=app_config.GEMINI_API_KEY)
+        import genai_factory
+
+        return genai_factory.make_client(self._timeout_seconds or 90.0)
 
     def _build_config(self, tools: Sequence[dict], types):
         kwargs: dict[str, object] = {}

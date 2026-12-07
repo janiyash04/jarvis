@@ -112,7 +112,13 @@ class SystemBrowserAdapter:
     def navigate(self, url: str, *, timeout: float = 5.0) -> AdapterNavigation:
         desktop = self._desktop()
         handoff = desktop.browser.open(url)
-        if not handoff.navigation_requested:
+        # 2026-10-08 (live log: "'DesktopResult' object has no attribute
+        # 'navigation_requested'"): BrowserHandoff.open returns a DesktopResult
+        # whose flag lives in .data, so every external url.open crashed.
+        requested = getattr(handoff, "navigation_requested", None)
+        if requested is None:
+            requested = bool((getattr(handoff, "data", None) or {}).get("navigation_requested"))
+        if not requested:
             return AdapterNavigation(
                 requested_url=url,
                 final_url=None,

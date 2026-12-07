@@ -1,0 +1,7 @@
+{
+  "name": "jarvis-dev-team",
+  "version": "1.0.0",
+  "description": "Planner, tester, code reviewer and security reviewer for Jarvis's Claude Code jobs. Agents adapted from Everything Claude Code (MIT, affaan-m/everything-claude-code @ d2ef268).",
+  "author": { "name": "Yash" },
+  "license": "MIT"
+}

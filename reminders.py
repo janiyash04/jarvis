@@ -30,6 +30,13 @@ def _fire(rid: int, message: str) -> None:
         voice.speak(f"Reminder: {message}")
     except Exception as e:
         print(f"[reminders] Couldn't speak reminder ({e}): {message}")
+    # 2026-10-08: also push it to your phone if the Telegram channel is set
+    # up (a no-op otherwise), so reminders reach you away from the PC.
+    try:
+        import telegram_channel
+        telegram_channel.notify(f"Reminder: {message}")
+    except Exception:
+        pass
 
 
 def _schedule(rid: int, message: str, due: datetime.datetime) -> None:

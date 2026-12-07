@@ -19,13 +19,47 @@ Kept deliberately quiet and safe, mirroring watch_mode's discipline:
 - Reads only; it never acts. It offers; the user decides.
 """
 
+import json
+import os
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
 _INTERVAL_SECONDS = 60
 _MAX_WARNINGS_PER_HOUR = 3
 _REPEAT_COOLDOWN_SECONDS = 15 * 60  # don't repeat the same condition for 15 min
+# 2026-11-14 (live log): "Memory's up at 90 percent" every 15 minutes from
+# midnight to 1:30 am while nobody was at the PC, and again after every
+# restart (the cooldown lived in memory). Now: RAM repeats at most every 2 h
+# unless it got clearly worse, cooldowns survive restarts, and nothing is said
+# when nobody has touched the keyboard or mouse for 10 minutes.
+_COOLDOWNS = {"ram": 6 * 3600, "cpu": 30 * 60}
+# 2026-11-18: every launch opened with "Memory's up at 9x percent" -- RAM is
+# always busy right after login. Say nothing in the first 10 minutes.
+_STARTUP_GRACE = 10 * 60
+_STARTED_AT = __import__("time").time()
+_WORSE_BY = 4                     # points: a clearly worse reading may repeat sooner
+_AWAY_SECONDS = 10 * 60
+_STATE_FILE = Path(__file__).with_name("jarvis_vitals.json")
+
+
+def _user_idle_seconds() -> float:
+    """Seconds since the last keyboard/mouse input on Windows (0 elsewhere)."""
+    if os.name != "nt":
+        return 0.0
+    try:
+        import ctypes
+
+        class LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+        info = LASTINPUTINFO()
+        info.cbSize = ctypes.sizeof(info)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return 0.0
+        return max(0.0, (ctypes.windll.kernel32.GetTickCount() - info.dwTime) / 1000.0)
+    except Exception:
+        return 0.0
 
 # Thresholds
 _CPU_HIGH = 90          # percent, sustained over two ticks
@@ -42,6 +76,13 @@ class _VitalsMonitor:
         self._lock = threading.Lock()
         self._warn_times = deque()      # timestamps of recent spoken warnings
         self._last_said = {}            # condition-key -> timestamp
+        self._last_level = {}           # condition-key -> reading when last said
+        try:
+            saved = json.loads(_STATE_FILE.read_text(encoding="utf-8"))
+            self._last_said = {k: float(v) for k, v in saved.get("said", {}).items()}
+            self._last_level = {k: float(v) for k, v in saved.get("level", {}).items()}
+        except Exception:
+            pass
         self._cpu_high_streak = 0
 
     def set_speaker(self, speak) -> None:
@@ -64,18 +105,40 @@ class _VitalsMonitor:
         return "Vitals monitoring off."
 
     # ── speak, rate-limited + deduplicated ───────────────────────────────
-    def _warn(self, key: str, text: str) -> None:
+    def _save(self) -> None:
+        try:
+            _STATE_FILE.write_text(json.dumps({"said": self._last_said, "level": self._last_level}), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _warn(self, key: str, text: str, level: float | None = None) -> None:
+        try:
+            import game_mode
+            if game_mode.active():
+                return  # don't talk over a game
+        except Exception:
+            pass
+        if _user_idle_seconds() > _AWAY_SECONDS:
+            return  # nobody's at the PC to hear it
+        if time.time() - _STARTED_AT < _STARTUP_GRACE:
+            return
         now = time.time()
         with self._lock:
             last = self._last_said.get(key, 0)
-            if now - last < _REPEAT_COOLDOWN_SECONDS:
+            cooldown = _COOLDOWNS.get(key, _REPEAT_COOLDOWN_SECONDS)
+            worse = (level is not None and key in self._last_level
+                     and level >= self._last_level[key] + _WORSE_BY)
+            if now - last < cooldown and not (worse and now - last >= _REPEAT_COOLDOWN_SECONDS):
                 return
             while self._warn_times and now - self._warn_times[0] > 3600:
                 self._warn_times.popleft()
             if len(self._warn_times) >= _MAX_WARNINGS_PER_HOUR:
                 return
             self._last_said[key] = now
+            if level is not None:
+                self._last_level[key] = level
             self._warn_times.append(now)
+            self._save()
         speak = self._speak
         if speak is None:
             print(f"[vitals] {text}")
@@ -87,6 +150,12 @@ class _VitalsMonitor:
 
     # ── one observation pass ─────────────────────────────────────────────
     def _check(self) -> None:
+        try:
+            import game_mode
+            if game_mode.active():
+                return  # no typeperf polling while gaming
+        except Exception:
+            pass
         try:
             import sysinfo
         except Exception:
@@ -118,6 +187,7 @@ class _VitalsMonitor:
                 "ram",
                 f"Memory's up at {load} percent — things may start to crawl. "
                 "Shall I flag the heaviest processes?",
+                level=load,
             )
 
         # Battery -- only when unplugged

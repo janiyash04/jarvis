@@ -239,3 +239,55 @@ class BrowserMediaPowerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StoreAppStubTests(unittest.TestCase):
+    """2026-10-11: Windows 11 notepad.exe/calc.exe hand off to another process."""
+
+    def test_window_from_a_different_process_is_verified_by_title(self):
+        from desktop.applications import ApplicationManager, ApplicationResolver
+        from desktop.mocks import MockWindowBackend
+        from desktop.models import ApplicationRecord, WindowInfo
+        from desktop.windows import WindowManager
+
+        backend = MockWindowBackend()
+        backend.add(WindowInfo(1, 50, "Inbox - Gmail - Google Chrome"))
+
+        class StubLauncher:
+            def launch(self, record):
+                backend.add(WindowInfo(77, 9999, "Untitled - Notepad"))  # owned by another pid
+                return 4242
+
+        resolver = ApplicationResolver(records=(ApplicationRecord("notepad", "Notepad", ("notepad",), launch_command=("notepad.exe",)),))
+        apps = ApplicationManager(resolver, StubLauncher(), WindowManager(backend, poll_interval=0.001))
+        result = apps.open("notepad", timeout=0.5)
+        self.assertEqual(result.status, ResultStatus.SUCCESS)
+        self.assertEqual(result.data["window_handle"], 77)
+
+    def test_unrelated_new_window_is_not_mistaken_for_the_app(self):
+        from desktop.applications import ApplicationManager, ApplicationResolver
+        from desktop.mocks import MockWindowBackend
+        from desktop.models import ApplicationRecord, WindowInfo
+        from desktop.windows import WindowManager
+
+        backend = MockWindowBackend()
+
+        class StubLauncher:
+            def launch(self, record):
+                backend.add(WindowInfo(88, 1, "Downloads"))
+                return 4243
+
+        resolver = ApplicationResolver(records=(ApplicationRecord("calc", "Calculator", ("calc",), launch_command=("calc.exe",)),))
+        apps = ApplicationManager(resolver, StubLauncher(), WindowManager(backend, poll_interval=0.001))
+        self.assertEqual(apps.open("calc", timeout=0.2).status, ResultStatus.PARTIAL)
+
+
+class SettingsResolutionTests(unittest.TestCase):
+    def test_settings_and_ms_settings_uris_resolve(self):
+        from desktop.applications import ApplicationResolver
+        resolver = ApplicationResolver()
+        for name in ("Settings", "windows settings", "ms-settings:about"):
+            record = resolver.resolve(name)
+            self.assertIsNotNone(record, name)
+            self.assertTrue(record.metadata.get("path_target"))
+            self.assertTrue(record.launch_command[0].startswith("ms-settings:"))

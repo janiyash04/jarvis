@@ -1,0 +1,36 @@
+/* Jarvis design tokens (2026-11-08) -- the ONE place colours, type, shape,
+   spacing and motion are defined. Rules: see the jarvis-design skill.
+   companion.css (--cp-*) and dashboard.css (--d2-*) only alias these. */
+:root{
+  /* surfaces (dark only) */
+  --j-bg:#07090e; --j-bg-raised:#0b0f17; --j-surface:#0f141e; --j-surface2:#131a27; --j-sunken:#070a11;
+  --j-panel-top:#101624; --j-panel-bottom:#0a0e16; --j-pill-top:#121a2a; --j-pill-bottom:#0b111c;
+  --j-orb-glow:#101a2c; --j-orb-edge:#070b13;
+  --j-line:rgba(255,255,255,.08); --j-line2:rgba(255,255,255,.14);
+  --j-fill:rgba(255,255,255,.06); --j-fill-hover:rgba(255,255,255,.12);
+  /* text: primary / secondary / tertiary (tertiary still >= 4.5:1 on --j-bg-raised) */
+  --j-text:#eef2f8; --j-dim:rgba(226,232,244,.66); --j-faint:rgba(226,232,244,.52);
+  /* accent + meaning */
+  --j-accent:#5ab0ff; --j-accent-deep:#2a6fd6; --j-accent-deeper:#2259b4; --j-on-accent:#06101e; --j-violet:#8b7dff;
+  --j-ok:#38d39f; --j-warn:#ffb648; --j-err:#ff5d6c;
+  /* voice states = the orb's primary colour for each state (companion.js PALETTE[state][0]) */
+  --j-idle:rgb(70,140,255); --j-listening:rgb(40,200,255); --j-thinking:rgb(140,90,255); --j-speaking:rgb(255,70,110); --j-error:rgb(255,70,90);
+  --j-user-bubble:linear-gradient(180deg,var(--j-accent-deep),var(--j-accent-deeper));
+  /* type: Segoe UI Variable is Windows' counterpart to SF Pro */
+  --j-font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --j-display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --t-caption:11px; --t-footnote:12px; --t-callout:13px; --t-body:14px; --t-headline:16px; --t-title:19px; --t-hero:34px; --t-clock:clamp(72px,14vh,128px);
+  /* shape */
+  --r-sm:6px; --r-md:12px; --r-lg:16px; --r-xl:20px; --r-panel:22px; --r-full:999px;
+  /* motion: nothing over 400 ms except the orb's own loop */
+  --m-fast:.12s; --m-base:.2s; --m-enter:.25s; --m-slow:.4s; --m-ease:cubic-bezier(.2,.8,.2,1);
+  --focus-ring:0 0 0 2px var(--j-bg-raised),0 0 0 4px var(--j-accent);
+}
+/* keyboard focus is always visible */
+#companion :focus-visible, #view-dash.dash2 :focus-visible{outline:none;box-shadow:var(--focus-ring);border-radius:inherit}
+/* reduced motion: Jarvis's own setting OR Windows' "Animation effects: off" */
+body.reduced-motion #companion *, body.reduced-motion #view-dash.dash2 *,
+body.reduced-motion #view-dash.dash2 *::before, body.reduced-motion #view-dash.dash2 *::after{animation:none !important;transition:none !important;scroll-behavior:auto !important}
+@media (prefers-reduced-motion: reduce){
+  #companion *, #view-dash.dash2 *{animation:none !important;transition:none !important;scroll-behavior:auto !important}
+}

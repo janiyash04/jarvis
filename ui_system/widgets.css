@@ -1,0 +1,106 @@
+/* Widgets (2026-11-08): cards that match the dashboard -- same surface, radius,
+   type and motion. A gallery to add them, snapping when you drag them. */
+
+/* the old AEGIS panel colours now resolve to Jarvis tokens */
+body[data-layout="full"]{
+  --aegis-bg-0:var(--j-bg); --aegis-bg-1:var(--j-bg); --aegis-bg-2:var(--j-surface);
+  --aegis-surface:var(--j-surface2); --aegis-surface-strong:var(--j-surface); --aegis-surface-soft:var(--j-fill);
+  --aegis-line:var(--j-line); --aegis-line-hot:color-mix(in srgb,var(--j-accent) 45%,transparent);
+  --aegis-cyan:var(--j-accent); --aegis-blue:var(--j-accent); --aegis-blue-soft:var(--j-accent);
+  --aegis-text:var(--j-text); --aegis-muted:var(--j-dim); --aegis-dim:var(--j-faint);
+  --aegis-good:var(--j-ok); --aegis-warn:var(--j-warn); --aegis-bad:var(--j-err);
+  --aegis-radius-sm:var(--r-md); --aegis-radius:var(--r-lg); --aegis-radius-lg:var(--r-xl);
+  --aegis-glow:none;
+}
+
+/* ---------- the card ---------- */
+body[data-layout="full"] .widget{border:1px solid var(--j-line2) !important;border-radius:var(--r-xl) !important;overflow:hidden;
+  background:linear-gradient(180deg,rgba(255,255,255,.03),transparent 120px),color-mix(in srgb,var(--j-surface) 94%,transparent) !important;
+  backdrop-filter:blur(20px) saturate(140%);font-family:var(--j-font);color:var(--j-text);
+  box-shadow:0 24px 64px rgba(0,0,0,.5),0 1px 0 rgba(255,255,255,.04) inset !important;animation:none !important;
+  transition:box-shadow var(--m-base) var(--m-ease)}
+body[data-layout="full"] .widget::before{content:"";position:absolute;left:20px;right:20px;top:0;height:1px;pointer-events:none;
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--j-accent) 45%,transparent),color-mix(in srgb,var(--j-violet) 45%,transparent),transparent);opacity:.55}
+body[data-layout="full"] .widget.w-enter{animation:wIn var(--m-enter) var(--m-ease) both !important}
+body[data-layout="full"] .widget.w-leave{animation:wOut .18s var(--m-ease) both !important;pointer-events:none}
+body[data-layout="full"] .widget.w-dragging{box-shadow:0 32px 80px rgba(0,0,0,.6),0 0 0 1px color-mix(in srgb,var(--j-accent) 35%,transparent) !important;cursor:grabbing}
+@keyframes wIn{from{opacity:0;transform:scale(.96) translateY(8px)}to{opacity:1;transform:none}}
+@keyframes wOut{to{opacity:0;transform:scale(.96)}}
+
+body[data-layout="full"] .w-head{display:flex;align-items:center;gap:8px;padding:12px 12px 8px 16px;border-bottom:0 !important;cursor:grab;user-select:none}
+body[data-layout="full"] .w-icon{display:grid;place-items:center;width:24px;height:24px;border-radius:var(--r-sm);color:var(--j-accent);
+  background:color-mix(in srgb,var(--j-accent) 12%,transparent)}
+body[data-layout="full"] .w-icon svg{width:14px;height:14px}
+body[data-layout="full"] .w-title{flex:1;min-width:0;font-family:var(--j-font) !important;font-size:var(--t-callout) !important;font-weight:600;
+  letter-spacing:.01em !important;text-transform:none !important;color:var(--j-text) !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body[data-layout="full"] .w-close{width:24px;height:24px;border-radius:50%;border:0;display:grid;place-items:center;padding:0;cursor:pointer;
+  background:var(--j-fill) !important;color:var(--j-dim) !important;opacity:.7;
+  transition:opacity var(--m-fast) var(--m-ease),background var(--m-fast) var(--m-ease),color var(--m-fast) var(--m-ease)}
+body[data-layout="full"] .widget:hover .w-close{opacity:1}
+body[data-layout="full"] .w-close:hover{background:color-mix(in srgb,var(--j-err) 22%,transparent) !important;color:var(--j-err) !important}
+body[data-layout="full"] .w-resize{width:16px;height:16px;right:4px;bottom:4px;opacity:0;transition:opacity var(--m-fast) var(--m-ease);
+  background:radial-gradient(circle,var(--j-faint) 1px,transparent 1.5px) 0 0/6px 6px !important;border-radius:0 0 var(--r-lg) 0}
+body[data-layout="full"] .widget:hover .w-resize{opacity:.8}
+
+/* ---------- contents ---------- */
+body[data-layout="full"] .w-text{font-family:var(--j-font) !important;font-size:var(--t-callout) !important;line-height:1.55 !important;
+  color:var(--j-dim) !important;padding:4px 16px 16px !important}
+body[data-layout="full"] .w-empty, body[data-layout="full"] .w-chart-empty{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;
+  padding:16px;color:var(--j-faint);font-size:var(--t-callout)}
+body[data-layout="full"] .w-body:not(.has-data) > canvas{display:none}
+body[data-layout="full"] .w-body.has-data > .w-chart-empty{display:none}
+body[data-layout="full"] .w-clock-hm{font-family:var(--j-display) !important;font-size:var(--t-hero) !important;font-weight:300;letter-spacing:-.01em !important;
+  text-indent:0 !important;color:var(--j-text) !important;text-shadow:none !important;font-variant-numeric:tabular-nums}
+body[data-layout="full"] .w-clock-dt{font-size:var(--t-footnote) !important;letter-spacing:.01em !important;text-indent:0 !important;color:var(--j-dim) !important}
+body[data-layout="full"] .w-news .news-item, body[data-layout="full"] .w-news > div{padding:8px 16px !important;border:0 !important;
+  font-family:var(--j-font) !important;letter-spacing:normal !important;text-transform:none !important;font-size:var(--t-callout) !important}
+body[data-layout="full"] .w-news .mt{font-size:var(--t-caption) !important;color:var(--j-faint) !important;text-transform:none !important;letter-spacing:normal !important}
+body[data-layout="full"] .w-news > div:hover{background:var(--j-fill)}
+
+/* AEGIS system panels inside widgets: sentence case, real type, no mono kickers */
+body[data-layout="full"] .widget .aegis-kicker, body[data-layout="full"] .widget .aegis-metric-label,
+body[data-layout="full"] .widget .aegis-card-meta, body[data-layout="full"] .widget .aegis-badge, body[data-layout="full"] .widget .aegis-chip,
+body[data-layout="full"] .widget .aegis-value-pill, body[data-layout="full"] .widget .aegis-raw-summary{
+  font-family:var(--j-font) !important;text-transform:none !important;letter-spacing:.01em !important}
+body[data-layout="full"] .widget .aegis-kicker{display:none !important}
+body[data-layout="full"] .widget .aegis-metric-label{font-size:var(--t-caption) !important;color:var(--j-faint) !important}
+body[data-layout="full"] .widget .aegis-panel-title{font-family:var(--j-display) !important;font-size:var(--t-title) !important;font-weight:600 !important;letter-spacing:-.01em !important}
+body[data-layout="full"] .widget .aegis-section-title{font-size:var(--t-callout) !important;font-weight:600 !important;text-transform:none !important;letter-spacing:.01em !important}
+body[data-layout="full"] .widget .aegis-badge, body[data-layout="full"] .widget .aegis-chip, body[data-layout="full"] .widget .aegis-value-pill{
+  font-size:var(--t-caption) !important;border-radius:var(--r-full) !important}
+body[data-layout="full"] .widget .aegis-hero-card{background:linear-gradient(90deg,color-mix(in srgb,var(--j-accent) 8%,transparent),transparent 60%),var(--j-surface2) !important;
+  border:1px solid var(--j-line2) !important;border-radius:var(--r-lg) !important}
+body[data-layout="full"] .widget .aegis-card, body[data-layout="full"] .widget .aegis-metric, body[data-layout="full"] .widget .aegis-setting-row,
+body[data-layout="full"] .widget .aegis-check-card, body[data-layout="full"] .widget .aegis-memory-card, body[data-layout="full"] .widget .aegis-plugin-card{
+  background:var(--j-surface2) !important;border:1px solid var(--j-line) !important;border-radius:var(--r-md) !important;box-shadow:none !important}
+body[data-layout="full"] .widget .aegis-raw-data{font-size:var(--t-caption) !important}
+
+/* ---------- the gallery ---------- */
+body[data-layout="full"] #wmenu{width:min(560px,calc(100vw - 32px));max-height:min(560px,calc(100vh - 180px));overflow:auto;bottom:96px !important;
+  padding:16px !important;gap:0 !important;border-radius:var(--r-xl) !important;border:1px solid var(--j-line2) !important;
+  background:color-mix(in srgb,var(--j-surface) 96%,transparent) !important;backdrop-filter:blur(20px) saturate(140%);
+  box-shadow:0 24px 64px rgba(0,0,0,.55) !important;font-family:var(--j-font);animation:none !important}
+body[data-layout="full"] #wmenu.open{animation:wmIn var(--m-enter) var(--m-ease) both !important}
+@keyframes wmIn{from{opacity:0;transform:translateX(-50%) translateY(8px) scale(.98)}to{opacity:1;transform:translateX(-50%)}}
+.wm-head{display:flex;flex-direction:column;gap:2px;padding:0 4px 12px}
+.wm-head b{font-family:var(--j-display);font-size:var(--t-headline);font-weight:600;color:var(--j-text)}
+.wm-head span{font-size:var(--t-footnote);color:var(--j-faint)}
+.wm-group{font-size:var(--t-caption);color:var(--j-faint);padding:8px 4px 8px;font-weight:600;letter-spacing:.02em}
+.wm-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+body[data-layout="full"] .wm-btn{display:flex !important;align-items:center;gap:12px;padding:12px !important;border-radius:var(--r-lg) !important;
+  border:1px solid var(--j-line) !important;background:var(--j-surface2) !important;color:var(--j-dim) !important;
+  font-family:var(--j-font) !important;font-size:var(--t-callout) !important;letter-spacing:normal !important;text-align:left;cursor:pointer;
+  transition:border-color var(--m-fast) var(--m-ease),background var(--m-fast) var(--m-ease)}
+body[data-layout="full"] .wm-btn:hover{border-color:color-mix(in srgb,var(--j-accent) 45%,transparent) !important;background:color-mix(in srgb,var(--j-accent) 8%,var(--j-surface2)) !important}
+.wm-icon{flex:0 0 auto;display:grid;place-items:center;width:36px;height:36px;border-radius:var(--r-md);color:var(--j-accent);background:color-mix(in srgb,var(--j-accent) 12%,transparent)}
+.wm-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.wm-copy b{font-weight:600;color:var(--j-text)}
+.wm-copy small{font-size:var(--t-caption);color:var(--j-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wm-state{flex:0 0 auto;font-size:var(--t-caption);padding:2px 8px;border-radius:var(--r-full);background:var(--j-fill);color:var(--j-dim)}
+.wm-btn.on .wm-state{background:color-mix(in srgb,var(--j-accent) 18%,transparent);color:var(--j-accent)}
+.wm-btn.on{border-color:color-mix(in srgb,var(--j-accent) 30%,transparent) !important}
+@media (max-width:640px){.wm-grid{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion: reduce){ body[data-layout="full"] .widget, body[data-layout="full"] #wmenu{animation:none !important} }
+body.reduced-motion .widget, body.reduced-motion #wmenu{animation:none !important}
+
+body[data-layout="full"] .w-news *{font-family:var(--j-font) !important}

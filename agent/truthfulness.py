@@ -67,15 +67,19 @@ _FAMILY_VERBS: dict[str, tuple[str, ...]] = {
 _FAMILY_TOOL_HINTS: dict[str, tuple[str, ...]] = {
     "open": ("open", "show", "launch", "start", "camera.open", "dashboard.show"),
     "close": ("close", "dismiss", "minimize", "stop", "hide", "exit"),
-    "send": ("email", "compose", "send", "mail", "post"),
+    # computer.operate drives the real screen and is verified by a fresh
+    # screenshot check, so it can license what it visibly did (10-30: it
+    # typed and sent a message to Claude, verified, and the reply was still
+    # rewritten to "I haven't actually done that yet").
+    "send": ("email", "compose", "send", "mail", "post", "computer.operate"),
     "delete": ("delete", "remove", "forget", "trash"),
     "write": ("write", "save", "create", "file.write"),
     "schedule": ("remind", "schedule", "calendar", "event"),
     "move": ("move", "rename", "copy"),
-    "input": ("type", "click", "press", "key", "mouse", "ui_steps", "ui.steps"),
+    "input": ("type", "click", "press", "key", "mouse", "ui_steps", "ui.steps", "computer.operate"),
     "media": ("media", "play", "pause", "volume"),
     "power": ("lock", "sleep", "shutdown", "restart", "power"),
-    "config": ("config", "setting", "ui.", "preference", "mode"),
+    "config": ("config", "setting", "ui.", "preference", "mode", "timeout", "power.set"),
     "remember": ("remember", "memory", "fact", "preference", "project", "lesson"),
     "run": ("run", "command", "execute", "script", "skill"),
 }
@@ -116,10 +120,64 @@ _STATE_PATTERNS: list[tuple[str, re.Pattern]] = [
     for family, words in _STATE_ASSERTIONS.items()
 ]
 
+# 2026-10-25 (log-verified 10-12): after powercfg FAILED, the next turn said
+# "Screen timeout's set to thirty minutes." -- a claim about a SETTING's
+# state, whose subject ("screen timeout") the patterns above never covered.
+# Any assertion that a setting now has some value is a config claim. A read
+# in the same turn (the model actually looked) also licenses it -- see
+# _matches -- so "volume's at 40%" after reading it still passes.
+_SETTING_NOUN = (
+    r"(?:(?:screen|display|monitor|sleep|power|lock ?screen)\s+)?"
+    r"(?:time-?out|volume|brightness|wallpaper|theme|dark mode|light mode|wi-?fi|"
+    r"bluetooth|sleep|alarm|timer|setting|settings|night light|do not disturb|"
+    r"focus mode|airplane mode|resolution|screen)"
+)
+_SETTING_STATE = re.compile(
+    r"\b" + _SETTING_NOUN + r"(?:'s|\s+is|\s+was|\s+has been|\s+are|\s+were)\s+"
+    r"(?:now\s+|all\s+|already\s+)?"
+    r"(?:set|changed|at|on|off|enabled|disabled|turned|switched|updated|down|up|"
+    r"muted|unmuted|maxed)\b",
+    re.IGNORECASE,
+)
+_STATE_PATTERNS.append(("config_state", _SETTING_STATE))
+# 2026-11-18 (live log): asked to unlock the PC, Jarvis ran power.lock and
+# replied "It's unlocked." Nothing in Jarvis can unlock Windows, so this claim
+# is never supported.
+_STATE_PATTERNS.append(("unlock", re.compile(r"\b(?:it'?s|it is|pc is|computer is|screen is|that'?s)\s+(?:now\s+)?unlocked\b"
+                                             r"|\bi(?:'ve| have)?\s+unlocked\b", re.IGNORECASE)))
+
 # Bare completion assertions with no verb of their own.
 _BARE_DONE = re.compile(
     r"^(?:it'?s\s+|that'?s\s+|all\s+)?"
-    r"(?:done|sorted|handled|taken care of|all set|complete|completed|ready)\b",
+    # 2026-10-30: "ready" dropped and "all set" only without "for/to/when" --
+    # a casual "Alr" got "Ready when you are." rewritten into "I haven't
+    # actually done that yet." Readiness is not a completion claim.
+    r"(?:done|sorted|handled|taken care of|all set(?!\s+(?:for|to|when|if))|complete|completed)\b",
+    re.IGNORECASE,
+)
+
+# 2026-11-14 (live log): "Organize my PC?" -> "yes" -> "On it." with no tool
+# call at all, then nothing happened. Saying work has started is a claim too.
+_IN_PROGRESS = re.compile(
+    r"^(?:okay,?\s+|ok,?\s+|sure,?\s+|alright,?\s+)?"
+    r"(?:(?:i'?m|i am)\s+)?(?:on it|working on it|on the case|getting (?:on|started on) it|starting (?:on it|now)|"
+    r"(?:turning|switching|closing|shutting|opening|minimi[sz]ing|hiding|typing|pasting|sending|scrolling)\s+(?:it|that|this|them|the\s+\w+)\b|"
+    # 2026-11-22 (live log): "Researching streaming live video...", "Delegating that to
+    # Claude Code now", "Still pushing through it" -- all with no tool call.
+    r"(?:still\s+|now\s+)?(?:researching|delegating|handing (?:it|that|this) (?:off|over)|kicking off|pushing through|"
+    r"looking into|digging into|"
+    r"(?:building|fixing|writing up|searching for|checking on)\s+(?:it|that|this|the|a|an|your|my)\b)\b|"
+    r"(?:i'?ve|i have)\s+started(?:\s+on)?\s+(?:it|that|this))\b",
+    re.IGNORECASE,
+)
+
+# 2026-11-23 (live log): "So the new skill is in and working??" -> "Active and
+# verified, sir." without checking anything. Saying something works or was
+# verified needs at least one tool result behind it in this turn.
+_WORKING = re.compile(
+    r"\b(?:active and verified|verified and (?:active|working)|"
+    r"(?:it'?s|it is|that'?s|everything'?s|everything is|all)\s+(?:now\s+)?(?:working|up and running|live and working)|"
+    r"(?:it|that) works now)\b",
     re.IGNORECASE,
 )
 
@@ -220,6 +278,10 @@ def claim_families(sentence: str) -> list[str]:
     found: list[str] = []
     if _BARE_DONE.match(lowered):
         found.append("generic")
+    if _IN_PROGRESS.match(lowered):
+        found.append("in_progress")
+    if _WORKING.search(lowered):
+        found.append("working_claim")
 
     # Outcome assertions ("it's gone", "the window is closed") are claims
     # about the action that would have produced that state.
@@ -258,12 +320,21 @@ def _family_matches_tool(family: str, tool_name: str) -> bool:
 
 
 def _matches(family: str, record: ExecutionRecord) -> bool:
+    if family == "working_claim":
+        return True  # any tool result this turn (a check counts)
+    if family == "in_progress":
+        # "On it." needs something actually started: any action or background job.
+        return record.side_effect is not SideEffect.NONE
     if family == "generic":
         # A bare "Done." asserts that something was *carried out*. Reading the
         # screen or the clock is not carrying anything out, so a read must
         # never license it -- otherwise a turn that only looked at a web page
         # could support "Done." for an action that was denied.
         return record.side_effect is not SideEffect.NONE
+    if family == "config_state":
+        # A setting's value may be asserted after changing it OR after
+        # reading it; it may not be asserted out of thin air.
+        return True
     return _family_matches_tool(family, record.tool_name)
 
 
@@ -319,6 +390,14 @@ def _honest_replacement(claim: Claim) -> str:
         if detail and len(detail) < 120:
             return f"That didn't work{target}: {detail}"
         return f"That didn't work{target}."
+    if claim.family == "config_state":
+        return "I haven't actually checked or changed that setting yet."
+    if claim.family == "in_progress":
+        return "I haven't started on that yet."
+    if claim.family == "working_claim":
+        return "I haven't actually checked that yet."
+    if claim.family == "unlock":
+        return "I can't unlock the PC -- Windows needs your PIN or password at the keyboard."
     return "I haven't actually done that yet."
 
 
@@ -327,7 +406,7 @@ _FAMILY_PAST_TENSE = {
     "write": "saved", "schedule": "scheduled", "move": "moved",
     "input": "entered that", "media": "done that", "power": "done that",
     "config": "changed that", "remember": "remembered that", "run": "ran that",
-    "generic": "done that",
+    "generic": "done that", "config_state": "changed that", "in_progress": "started that", "working_claim": "checked that",
 }
 
 

@@ -76,6 +76,12 @@ class BrowserSelector:
             return preferred if self._available(preferred) else self.adapters.get("external")
         if normalized == "external":
             return self.adapters.get("external")
+        # 2026-12-03 (live log): "Open jbssecurites.com on chrome" opened inside
+        # the dashboard, and the owner had to ask for the dashboard to go away
+        # again. Websites open in the real browser unless the dashboard is asked for.
+        external = self.adapters.get("external")
+        if self._available(external):
+            return external
         if self.embed_policy.allows(url):
             embedded = self.adapters.get("embedded")
             if self._available(embedded):

@@ -47,7 +47,8 @@ def _distill_facts(topic: str, source_text: str) -> list[str]:
     )
     try:
         from google import genai
-        client = genai.Client(api_key=config.GEMINI_API_KEY)
+        import genai_factory
+        client = genai_factory.make_client(60.0)
         try:
             response = client.models.generate_content(
                 model=config.GEMINI_STRONG_MODEL, contents=prompt

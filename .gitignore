@@ -4,6 +4,7 @@ credentials.json
 token.json
 
 # Databases and runtime state
+agentos_data/
 *.db
 *.db-shm
 *.db-wal
@@ -40,3 +41,28 @@ voices/*.onnx
 
 # Leftover git lock/temp files this bridge couldn't delete outright (safe to delete)
 _to_delete/
+
+# Personal profile JARVIS loads every turn (profile/about_me.example.md is the template)
+profile/about_me.md
+
+.stop_request
+.restart_request
+
+evals/results/
+evals/sandbox/
+handoffs/
+token.expired.json
+
+# 2026-11-01 production hygiene
+token*.json
+logs/
+_to_delete/
+evals/results/
+.stop_request
+.restart_request
+.ui_revive
+jarvis_vitals.json
+jarvis_models.json
+trader_journal.db
+trader_sheets_token.json
+trader_sheet.json

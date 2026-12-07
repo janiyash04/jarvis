@@ -20,3 +20,20 @@ pythonnet
 mediapipe
 opencv-python
 pyautogui
+# offline "hey jarvis" wake word (optional -- without it JARVIS uses the old
+# speech-recognition wake loop). First run downloads the tiny model once.
+openwakeword
+onnxruntime
+# global panic hotkey (Ctrl+Shift+Alt+K)
+pynput
+# 2026-10-09: found missing in the fresh venv (they had only ever been in system Python)
+rapidocr_onnxruntime   # screen OCR: find_text / read_screen_text
+send2trash             # deletes go to the Recycle Bin, not gone for good
+faster-whisper         # local, offline speech-to-text (fallback; decoded without PyAV since 2026-11-01)
+# 2026-11-01: used but never listed
+comtypes               # numbered on-screen targets for computer use (UI Automation)
+# 2026-11-23: AgentOS dashboard at http://127.0.0.1:8765 (optional -- agents work without it)
+fastapi
+uvicorn
+# 2026-11-23: stock research module (trader/)
+pandas

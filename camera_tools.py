@@ -31,7 +31,8 @@ from vision.runtime import get_vision_manager
 
 _VISION_MODEL = "gemini-3.1-flash-lite"  # multimodal; same free tier as chat/screen vision
 
-_client = genai.Client(api_key=config.GEMINI_API_KEY)
+import genai_factory
+_client = genai_factory.make_client(45.0)
 
 # A couple of throwaway frames are read before the real one: most webcams
 # return a black/half-exposed first frame while auto-exposure and white

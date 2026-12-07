@@ -21,6 +21,29 @@ import dashboard_bridge
 _ENDPOINT = "https://stooq.com/q/l/?s={symbol}&f=sd2t2c&h&e=csv"
 
 
+_YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1d"
+
+
+def _yahoo_quote(symbol: str):
+    """2026-10-11 (eval: 'The quote service is down'): keyless Yahoo chart
+    endpoint, tried first. Returns (price, currency, timestamp) or None."""
+    import json
+    import time as _time
+
+    req = urllib.request.Request(_YAHOO.format(symbol=symbol.strip().upper()),
+                                 headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    result = ((data.get("chart") or {}).get("result") or [None])[0] or {}
+    meta = result.get("meta") or {}
+    price = meta.get("regularMarketPrice")
+    if price is None:
+        return None
+    when = meta.get("regularMarketTime")
+    stamp = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(when)) if when else ""
+    return float(price), meta.get("currency") or "USD", stamp
+
+
 def get_stock_quote(symbol: str) -> str:
     """Gets a real current (or last-close) stock/market quote and shows it
     as a widget on the dashboard.
@@ -29,6 +52,20 @@ def get_stock_quote(symbol: str) -> str:
         symbol: A ticker symbol, e.g. "AAPL", "TSLA", "MSFT". US tickers
             work as-is; Jarvis will format the exchange suffix itself.
     """
+    try:
+        quote = _yahoo_quote(symbol)
+    except Exception:
+        quote = None
+    if quote is not None:
+        price, currency, stamp = quote
+        sign = "$" if currency == "USD" else f"{currency} "
+        text = f"{symbol.upper()}\n\n{sign}{price:,.2f}\n\nas of {stamp}"
+        try:
+            dashboard_bridge.show_text_stage("Market", "LIVE QUOTE", text)
+        except Exception:
+            pass
+        return f"{symbol.upper()}: {sign}{price:,.2f} (as of {stamp})"
+
     clean = symbol.strip().lower()
     if "." not in clean:
         clean += ".us"  # stooq needs an exchange suffix -- assume US unless one's given

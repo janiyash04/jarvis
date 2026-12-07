@@ -47,19 +47,73 @@ def read_webpage(url: str) -> str:
     return text
 
 
-def _search_urls(query: str, limit: int = 4):
-    """Internal: returns [(title, url)] from DuckDuckGo's html endpoint."""
-    import requests
-    url = "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(query)
-    resp = requests.get(url, headers=_UA, timeout=15)
-    resp.raise_for_status()
-    hits = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', resp.text)
+def _parse_ddg_html(html: str):
     out = []
-    for href, title in hits[:limit]:
+    for href, title in re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', html, re.S):
         m = re.search(r"uddg=([^&]+)", href)
-        real = urllib.parse.unquote(m.group(1)) if m else href
-        out.append((_strip_html(title), real))
+        out.append((_strip_html(title), urllib.parse.unquote(m.group(1)) if m else href))
     return out
+
+
+def _parse_ddg_lite(html: str):
+    out = []
+    for href, title in re.findall(r"<a[^>]+href=\"([^\"]+)\"[^>]*class=['\"]result-link['\"][^>]*>(.*?)</a>", html, re.S):
+        m = re.search(r"uddg=([^&]+)", href)
+        out.append((_strip_html(title), urllib.parse.unquote(m.group(1)) if m else href))
+    return out
+
+
+def _bing_real_url(href: str) -> str:
+    import base64
+    m = re.search(r"[?&]u=a1([^&]+)", href)
+    if not m:
+        return href
+    raw = m.group(1)
+    try:
+        return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8", "replace")
+    except Exception:
+        return href
+
+
+def _parse_bing(html: str):
+    out = []
+    for block in re.findall(r'<li class="b_algo"(.*?)</li>', html, re.S):
+        m = re.search(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block, re.S)
+        if m:
+            out.append((_strip_html(m.group(2)), _bing_real_url(m.group(1).replace("&amp;", "&"))))
+    return out
+
+
+# Bing first: from this PC DuckDuckGo answers automated requests with a
+# 202 challenge page (checked 2026-11-07, evals/SEARCH_CHECK); Bing returns
+# real results in ~0.5 s. DuckDuckGo stays as the backup.
+_SEARCH_ENGINES = (
+    ("https://www.bing.com/search?q=", _parse_bing),
+    ("https://html.duckduckgo.com/html/?q=", _parse_ddg_html),
+    ("https://lite.duckduckgo.com/lite/?q=", _parse_ddg_lite),
+)
+
+
+def _search_urls(query: str, limit: int = 4):
+    """Internal: returns [(title, url)]. 2026-11-07: DuckDuckGo started
+    answering automated requests with a challenge page (zero results), so
+    research found 'no sources'. Tries DuckDuckGo html, DuckDuckGo lite,
+    then Bing, and returns the first engine that gives real results."""
+    import requests
+    last_error = None
+    for base, parse in _SEARCH_ENGINES:
+        try:
+            resp = requests.get(base + urllib.parse.quote(query), headers=_UA, timeout=12)
+            resp.raise_for_status()
+            hits = [(t, u) for t, u in parse(resp.text) if u.startswith("http") and "duckduckgo.com/y.js" not in u]
+        except Exception as exc:
+            last_error = exc
+            continue
+        if hits:
+            return hits[:limit]
+    if last_error is not None:
+        raise last_error
+    return []
 
 
 def research_topic(topic: str, focus: str = "") -> str:
@@ -114,13 +168,10 @@ def research_topic(topic: str, focus: str = "") -> str:
         "numbers like [1] where a claim comes from one.\n\n" + excerpts
     )
     try:
-        from google import genai
-        client = genai.Client(api_key=config.GEMINI_API_KEY)
-        try:
-            response = client.models.generate_content(model=config.GEMINI_STRONG_MODEL, contents=prompt)
-        except Exception:
-            response = client.models.generate_content(model="gemini-3.1-flash-lite", contents=prompt)
-        brief = (response.text or "").strip()
+        # 2026-11-07: the writing is done by a free specialist AI (NVIDIA /
+        # OpenRouter / ...) so Gemini's quota stays for running Jarvis.
+        import specialists
+        brief, _who = specialists.ask("research", prompt, max_tokens=1800)
     except Exception as e:
         return f"I gathered {len(collected)} sources but the analysis step failed ({e})."
     if not brief:

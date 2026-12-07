@@ -23,9 +23,30 @@ def _output_schema() -> dict[str, object]:
     return {"type": "object", "required": ["status", "message", "verification"]}
 
 
-def _legacy_open_application(app_name: str) -> str:
-    from actions import open_application as implementation
-    return implementation(app_name)
+def _legacy_open_application(app_name: str):
+    """2026-10-11 (eval): this used to return actions.open_application's
+    message STRING, dropping the window verification the desktop layer had
+    already done -- every open was then judged "partial", the model retried,
+    and four Notepads opened. Pass the structured result through instead."""
+    from core import Result
+    from desktop.runtime import get_desktop_manager
+
+    result = get_desktop_manager().applications.open(app_name, timeout=8.0)
+    if result.status.value != "failed":
+        try:
+            import dashboard_bridge
+
+            dashboard_bridge.dismiss_dashboard()
+        except Exception:
+            pass
+    return Result(
+        status=result.status,
+        message=result.message,
+        data=dict(result.data),
+        error_code=result.error_code,
+        error_details=result.error_details,
+        verification=result.verification,
+    )
 
 
 def _legacy_open_url(url: str):

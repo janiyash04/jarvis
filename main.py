@@ -58,6 +58,11 @@ def _answer(text: str, *, source: str) -> str:
     provider that genuinely has tools; a text-only fallback must never get
     the chance to narrate an action it cannot perform.
     """
+    try:
+        import sleep_mode
+        sleep_mode.touch()  # never run the nightly review mid-conversation
+    except Exception:
+        pass
     from agent.risk import classify
 
     classification = classify(text)
@@ -99,7 +104,16 @@ EMERGENCY_STOP_PHRASES = (
     "cancel everything",
     "emergency stop",
     "be quiet",
+    # 2026-11-14 (live log): typed "quiet" mid-session got the reply "Quiet."
+    "quiet",
+    "shut up",
+    "shush",
+    "hush",
+    "stop talking",
 )
+
+
+_UNLOCK_RE = re.compile(r"\bunlock\b")
 
 
 def _normalize(text: str) -> str:
@@ -236,16 +250,86 @@ def jarvis_loop(
         state.set_voice_state(VoiceState.WAKING, reason="wake_word_detected")
         session_id = state.start_session()
         conversation_log.start_session(session_id)
-        _run_session(ui, tray, state, voice_manager)
+        # 2026-10-30: realtime voice (Gemini Live) first; the classic
+        # listen -> think -> speak session if Live isn't available.
+        outcome = _run_live_session(ui, tray, state, voice_manager)
+        if outcome == "quit":
+            _stop_event.set()
+            _finish_active_session(state)
+            voice_manager.close()
+            ui.quit()
+            break
+        if outcome == "unavailable":
+            _run_session(ui, tray, state, voice_manager)
 
     state.set_lifecycle(LifecycleState.SHUTTING_DOWN, reason="voice_runtime_stopped")
     tray.stop()
+
+
+def _supervised_voice_loop(ui, tray, state, voice_manager):
+    """2026-11-01: the voice loop runs on a daemon thread; an unexpected
+    exception used to end it silently -- the window stayed up but Jarvis
+    went deaf ("it just froze"). Log the traceback and restart the loop;
+    after 5 crashes in 5 minutes, exit so the watchdog restarts the whole app."""
+    import time as _time
+    import traceback as _tb
+    crashes: list[float] = []
+    while not _stop_event.is_set():
+        try:
+            jarvis_loop(ui, tray, state, voice_manager)
+            return  # normal shutdown
+        except Exception:
+            print("[main] Voice loop crashed -- restarting it:\n" + _tb.format_exc())
+            now = _time.time()
+            crashes = [t for t in crashes if now - t < 300] + [now]
+            try:
+                _finish_active_session(state)
+            except Exception:
+                pass
+            if len(crashes) >= 5:
+                print("[main] Voice loop keeps crashing -- restarting Jarvis.")
+                import os as _os
+                _os._exit(1)
+            _time.sleep(2)
 
 
 import json as _json
 from pathlib import Path as _Path
 
 _DAILY_STAMP = _Path(__file__).with_name("jarvis_daily.json")
+
+
+def _due_briefing_text() -> str:
+    """Today's first-wake briefing text (stamped as given), or ''."""
+    try:
+        import game_mode
+        if game_mode.active():
+            return ""  # 2026-11-14: not mid-game -- the briefing waits for the next wake
+    except Exception:
+        pass
+    import datetime as _dtm
+    if not 5 <= _dtm.datetime.now().hour < 14:
+        return ""  # 2026-12-03: a "Good morning" briefing at 00:16 -- mornings only
+    try:
+        import config as _config
+        if not getattr(_config, "AUTO_BRIEFING", True):
+            return ""
+        import datetime as _dt
+        today = _dt.date.today().isoformat()
+        try:
+            last = _json.loads(_DAILY_STAMP.read_text(encoding="utf-8")).get("last_briefing", "")
+        except Exception:
+            last = ""
+        if last == today:
+            return ""
+        import briefing
+        text = briefing.get_daily_briefing() or ""
+        if text:
+            _DAILY_STAMP.write_text(_json.dumps({"last_briefing": today}), encoding="utf-8")
+        return text
+    except Exception as exc:
+        print(f"[main] Auto-briefing skipped: {exc}")
+        return ""
 
 
 def _maybe_auto_briefing(ui: JarvisUI, voice_manager: VoiceManager):
@@ -285,6 +369,110 @@ def _maybe_auto_briefing(ui: JarvisUI, voice_manager: VoiceManager):
         return None
 
 
+_ALREADY_GREETED = False
+
+
+# 2026-12-03 (live log): woken by the TV or family talk, the realtime voice
+# answered whatever it heard -- Hindi, Gujarati, Spanish, Italian, Portuguese.
+# Speech in another language (or another script) that never mentions Jarvis is
+# somebody else's conversation: end the session quietly instead of joining in.
+_ENGLISH_HINTS = set("""
+the a an to is are was were be been am i i'm im you your my me we our it it's its this that what what's whats
+when where who why how can could would will should do does did don't dont not no yes yeah ok okay please
+thanks thank hey hi hello jarvis open close play stop pause next previous skip turn set show tell check send
+call text search find look go get give make take put start run and or but of in on for with from at by about up
+down off now today tomorrow tonight time weather news song music volume screen app email calendar reminder
+timer minute minutes hour hours just all some any more one two there here then also need want like know
+""".split())
+
+
+def _not_for_me(text: str) -> bool:
+    words = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", (text or "").lower())
+    if len(words) < 3 or "jarvis" in (text or "").lower():
+        return False
+    if any(ord(ch) > 0x24F for w in words for ch in w):  # Devanagari, Gujarati, CJK, Cyrillic...
+        return True
+    # Short words other languages share ("a", "me", "no", "de"...) don't count as English.
+    return not any(w in _ENGLISH_HINTS and w not in {"a", "me"}
+                   for w in words)
+
+
+def _run_live_session(ui, tray, state, voice_manager) -> str:
+    """One realtime (Gemini Live) session. Returns 'unavailable' when Live
+    can't be used, so the caller falls back to the classic session."""
+    try:
+        import live_voice
+    except Exception as exc:
+        print(f"[live] Realtime voice not loaded ({exc}).")
+        return "unavailable"
+    if not live_voice.enabled():
+        return "unavailable"
+
+    def on_state(kind, text):
+        ui.set_state(kind, text or {"listening": "Listening...", "speaking": "Speaking...",
+                                     "thinking": "Thinking..."}.get(kind, ""))
+        tray.set_status(f"{kind} (realtime)")
+        voice_state = {"listening": VoiceState.LISTENING, "speaking": VoiceState.SPEAKING}.get(kind)
+        if voice_state is not None:
+            state.set_voice_state(voice_state, reason=f"live_{kind}")
+
+    def on_turn(user, reply):
+        try:
+            import sleep_mode
+            sleep_mode.touch()
+        except Exception:
+            pass
+        ui.set_conversation(user, reply)
+        if user:
+            conversation_log.log_turn("user", user)
+        if reply:
+            conversation_log.log_turn("model", reply)
+
+    def is_stop(text):
+        normalized = _normalize(text)
+        if normalized in QUIT_PHRASES:
+            return "quit"
+        if normalized in EMERGENCY_STOP_PHRASES:
+            emergency_stop.trigger()
+            return "stop"
+        if _matches_any(normalized, SESSION_STOP_PHRASES):
+            return "sleep"
+        if _not_for_me(text):
+            return "not_for_me"
+        return None
+
+    global _ALREADY_GREETED
+    _session_stop_event.clear()
+    ui.wake_shell()
+    tray.set_status("active session (realtime)")
+    # One voice: the greeting/briefing is spoken BY Live, not by the old
+    # Piper voice (10-30: "I hear 2 voices"). A short chime marks the wake.
+    briefing_text = _due_briefing_text()
+    if briefing_text:
+        ui.push_reply(briefing_text)
+        opening = ("The user just woke you. Greet them in one short line, then give this briefing "
+                   "naturally and briefly, in your own words:\n" + briefing_text)
+    else:
+        opening = None
+    outcome = live_voice.run_session({
+        "on_state": on_state, "on_turn": on_turn, "is_stop": is_stop,
+        "should_end": lambda: _stop_event.is_set() or _session_stop_event.is_set(),
+    }, opening_text=opening)
+    if outcome == "unavailable":
+        _ALREADY_GREETED = False
+        return outcome
+    print(f"[live] session ended: {outcome}")
+    _session_stop_event.clear()
+    if outcome in ("sleep", "idle", "session_time_limit", "error"):
+
+        ui.set_state("idle", "")
+        ui.to_background()
+        state.set_voice_state(VoiceState.SLEEPING, reason=f"live_session_{outcome}")
+    if outcome != "quit":
+        _finish_active_session(state)
+    return outcome
+
+
 def _run_session(
     ui: JarvisUI,
     tray: JarvisTray,
@@ -299,9 +487,11 @@ def _run_session(
     ui.set_state("listening", "Listening...")
     tray.set_status("active session")
     state.set_voice_state(VoiceState.SPEAKING, reason="session_acknowledgement")
+    global _ALREADY_GREETED
     briefing_barge_in = _maybe_auto_briefing(ui, voice_manager)
-    if briefing_barge_in is None:
+    if briefing_barge_in is None and not _ALREADY_GREETED:
         voice_manager.speak("Yes?")
+    _ALREADY_GREETED = False
     state.set_voice_state(VoiceState.LISTENING, reason="session_acknowledgement_finished")
 
     # A barge-in during the greeting/briefing rolls straight into listening.
@@ -494,6 +684,8 @@ def _make_typed_handler(
             return "Goodbye.", "quit"
         if _matches_any(normalized, SESSION_STOP_PHRASES):
             return "Okay, going back to sleep.", "sleep"
+        if _UNLOCK_RE.search(normalized):
+            return "I can't unlock the PC -- Windows needs your PIN or password at the keyboard.", None
 
         dashboard_intent, routed_intent, execution_plan = _plan_command(text)
         if dashboard_intent is DashboardIntent.SHOW:
@@ -564,6 +756,85 @@ def _make_typed_handler(
     return _on_typed
 
 
+def _speak_and_notify(voice_manager: VoiceManager):
+    """Speaker for proactive announcements: say it, and (best-effort) push it
+    to Telegram so it reaches you when you're away from the PC."""
+
+    def _speak(text: str):
+        result = voice_manager.speak(text)
+        try:
+            import telegram_channel
+            telegram_channel.notify(text)
+        except Exception:
+            pass
+        return result
+
+    return _speak
+
+
+_remote_lock = threading.Lock()
+
+
+def _make_remote_handler(state: StateManager):
+    """2026-10-08: the brain for remote channels (Telegram). Same routing as a
+    typed command -- deterministic intents, compound plans, then the grounded
+    agent path -- minus the window/quit/sleep controls that only make sense
+    at the PC. Replies are returned as text, not spoken."""
+
+    def _handle(text: str) -> str:
+        with _remote_lock:
+            normalized = _normalize(text)
+            if normalized in EMERGENCY_STOP_PHRASES:
+                emergency_stop.trigger()
+                return "Stopped."
+            if normalized in QUIT_PHRASES or _matches_any(normalized, SESSION_STOP_PHRASES):
+                return "I can't be shut down or put to sleep remotely -- do that at the PC."
+            if _UNLOCK_RE.search(normalized):
+                # 2026-11-18: "can u unlock it?" ran power.lock and said "It's unlocked."
+                return "I can't unlock the PC -- Windows needs your PIN or password at the keyboard."
+            state.begin_request()
+            try:
+                dashboard_intent, routed_intent, execution_plan = _plan_command(text)
+                # 2026-11-18 (live log): "close the dashboard" from Telegram got
+                # "I left it as it is" four times. Do what was asked.
+                if dashboard_intent is not None:
+                    import dashboard_bridge
+                    if dashboard_intent is DashboardIntent.MINIMIZE:
+                        dashboard_bridge.minimize_dashboard()
+                        ok = dashboard_bridge.is_minimized()
+                        return "Done -- the dashboard is down to the corner orb." if ok else \
+                            "I tried to put the dashboard away, but it's still showing."
+                    if dashboard_intent is DashboardIntent.SHOW:
+                        ui_ = dashboard_bridge._ui
+                        if ui_ is not None:
+                            ui_.show_dashboard_view()
+                        return "The dashboard is up on the PC."
+                    return "The dashboard is on the PC screen; I left it as it is."
+                if routed_intent is not None:
+                    return _execute_deterministic_intent(routed_intent)
+                if execution_plan is not None:
+                    state.begin_plan(execution_plan.plan_id)
+
+                    def execute_task(task):
+                        state.begin_task(task.task_id)
+                        return _execute_deterministic_intent(task.intent)
+
+                    plan_result = PlanExecutor(execute_task).execute(execution_plan)
+                    final_task_state = {
+                        PlanStatus.SUCCESS: TaskState.COMPLETED,
+                        PlanStatus.PARTIAL: TaskState.PARTIAL,
+                        PlanStatus.FAILED: TaskState.FAILED,
+                        PlanStatus.CANCELLED: TaskState.CANCELLED,
+                    }[plan_result.status]
+                    state.complete_plan(final_task_state)
+                    return plan_result.message
+                return _answer(text, source="telegram")
+            finally:
+                state.complete_request()
+
+    return _handle
+
+
 def main():
     from camera_feed import close_camera
     from desktop_control import release_input
@@ -572,7 +843,8 @@ def main():
     from release.runtime import crash_recovery
     from vision.runtime import configure_vision_manager
 
-    launch_state = crash_recovery.begin_launch()
+    from release.crash_recovery import system_boot_time
+    launch_state = crash_recovery.begin_launch(boot_time=system_boot_time())
     state = StateManager()
     try:
         from memory_system.runtime import get_manager as get_memory_manager
@@ -599,9 +871,22 @@ def main():
     # pressure, low battery, or near-exhausted Gemini budget. Reads only.
     import vitals_monitor
     vitals_monitor.set_speaker(voice_manager.speak)
+    try:  # 2026-11-14: Claude Code announces finished coding jobs out loud
+        import claude_worker
+        claude_worker.set_speaker(voice_manager.speak)
+        print(f"[claude] Claude Code: {claude_worker.executable() or 'not installed'}")
+        if claude_worker.available():
+            threading.Thread(target=claude_worker.check_login, name='claude-login-check', daemon=True).start()
+    except Exception as exc:
+        print(f'[claude] speaker not set: {exc}')
     emergency_stop.register("vitals", vitals_monitor.stop)
     ui = JarvisUI(state_manager=state)
     dashboard_bridge.set_ui(ui)
+    try:
+        import voice as _voice
+        ui.set_talk_handler(_voice.trigger_wake)  # the companion's mic button
+    except Exception as exc:
+        print(f"[ui] mic button unavailable: {exc}")
     vision_manager = configure_vision_manager(state_manager=state)
     configure_diagnostics(voice_manager=voice_manager, vision_manager=vision_manager)
     emergency_stop.register("vision", vision_manager.stop)
@@ -612,7 +897,94 @@ def main():
     import panic_hotkey
     panic_hotkey.start()  # daemon listener; stays armed across emergency stops
     tray = JarvisTray(on_quit=_make_on_quit(ui, state, voice_manager))
+
+    def _tray_restart():
+        from pathlib import Path as _P
+        _P(__file__).with_name(".restart_request").touch()
+    tray.set_actions({
+        "open": lambda: ui.set_layout("panel", activate=True),
+        "dashboard": lambda: ui.set_layout("full", activate=True),
+        "talk": ui.talk,
+        "restart": _tray_restart,
+    })
+    ui.set_tray(tray)  # the tray orb follows Jarvis's state too
     ui.set_command_handler(_make_typed_handler(ui, tray, state, voice_manager))
+
+    # 2026-10-09 (live log: "started in safe mode after repeated unclean
+    # exits"): the restart script had to force-kill JARVIS, which counts as a
+    # crash, and three of those put it in safe mode (Telegram off). Now the
+    # script drops a `.stop_request` file and JARVIS quits CLEANLY itself.
+    def _watch_stop_request():
+        import os as _os
+        from pathlib import Path as _P
+        flag = _P(__file__).with_name(".stop_request")
+        restart_flag = _P(__file__).with_name(".restart_request")
+        for stale in (flag, restart_flag):
+            try:
+                stale.unlink()  # a stale request from before this launch
+            except Exception:
+                pass
+        while not _stop_event.is_set():
+            restarting = restart_flag.exists()
+            if flag.exists() or restarting:
+                for f in (flag, restart_flag):
+                    try:
+                        f.unlink()
+                    except Exception:
+                        pass
+                print("[main] " + ("Restart" if restarting else "Stop") + " requested -- shutting down cleanly.")
+                global _EXIT_CODE
+                if restarting and _os.environ.get("JARVIS_SUPERVISED"):
+                    _EXIT_CODE = 75  # the watchdog relaunches us
+                elif restarting:
+                    # Relaunch a few seconds after we've exited (a detached helper).
+                    import subprocess as _sp
+                    vbs = str(_P(__file__).with_name("start_jarvis.vbs"))
+                    try:
+                        _sp.Popen(
+                            ["cmd", "/c", "timeout", "/t", "6", "/nobreak", ">nul", "&", "wscript.exe", vbs],
+                            creationflags=0x00000008 | 0x00000200,  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+                            close_fds=True,
+                        )
+                    except Exception as exc:
+                        print(f"[main] Couldn't schedule the relaunch: {exc}")
+                try:
+                    import telegram_channel
+                    telegram_channel.stop()
+                except Exception:
+                    pass
+                _make_on_quit(ui, state, voice_manager)()
+                try:
+                    tray.stop()
+                except Exception:
+                    pass
+                return
+            _stop_event.wait(2)
+    threading.Thread(target=_watch_stop_request, name="stop-request", daemon=True).start()
+    try:
+        import sleep_mode
+        sleep_mode.start_scheduler(_stop_event)  # 2026-11-07: nightly review, 1-6 am when idle
+        try:
+            import game_mode
+            game_mode.start_watcher(_stop_event)  # 2026-11-07: free RAM/VRAM while gaming
+        except Exception as exc:
+            print(f'[game] watcher not started: {exc}')
+    except Exception as exc:
+        print(f"[sleep] scheduler not started: {exc}")
+    try:
+        import semantic_memory
+        semantic_memory.warm_up()  # 2026-10-23: no cold embed on the first question
+    except Exception:
+        pass
+
+    # 2026-10-09: the Telegram channel runs even in safe mode -- it's how you
+    # reach and fix JARVIS remotely when something is wrong.
+    try:
+        import telegram_channel
+        if telegram_channel.start(_make_remote_handler(state)):
+            print("[telegram] Remote channel started.")
+    except Exception as exc:
+        print(f"[telegram] Channel not started: {exc}")
 
     if launch_state.safe_mode:
         print("[recovery] JARVIS started in safe mode after repeated unclean exits; optional feeds are paused.")
@@ -629,6 +1001,14 @@ def main():
         # 2026-07-21: proactive vitals tick (CPU/RAM/battery/quota warnings).
         vitals_monitor.start()
 
+        # 2026-11-23: market-hours stock scanner. Claude analyses, alerts go to
+        # Telegram. Off unless TRADER_ENABLED=true and Alpaca keys are set.
+        try:
+            import trading_tools
+            trading_tools.start_trader_service()
+        except Exception as exc:
+            print(f"[trader] Not started: {exc}")
+
         # 2026-07-21: index any pre-existing memory facts for semantic recall,
         # off the startup path (no-op if the embed model isn't available).
         def _backfill_semantic_memory():
@@ -640,6 +1020,18 @@ def main():
             except Exception as exc:
                 print(f"[memory] Semantic backfill skipped: {exc}")
         threading.Thread(target=_backfill_semantic_memory, daemon=True).start()
+
+        # 2026-10-08 ("teach it who you are"): copy any new lines from
+        # profile/about_me.md into long-term memory (idempotent, off-thread).
+        def _seed_profile():
+            try:
+                import user_profile
+                n = user_profile.seed_memory()
+                if n:
+                    print(f"[memory] Learned {n} new fact(s) from profile/about_me.md.")
+            except Exception as exc:
+                print(f"[memory] Profile seeding skipped: {exc}")
+        threading.Thread(target=_seed_profile, daemon=True).start()
 
         # 2026-07-21: warm the OCR engine off the startup path so the first
         # find_text/read isn't paying cold-start latency mid-task.
@@ -698,8 +1090,25 @@ def main():
 
         # 2026-07-15: time-scheduled routine execution (paused in safe mode,
         # same as the other optional background services).
+        # 2026-10-08: scheduled results are also pushed to Telegram when set up.
         import scheduler
-        scheduler.start_scheduler(speak=voice_manager.speak)
+        scheduler.start_scheduler(speak=_speak_and_notify(voice_manager))
+
+        # 2026-11-23: AgentOS -- durable background agent teams (agent_os_bridge.py).
+        # Off the startup path: unfinished agent jobs resume in the background.
+        # AGENTOS_ENABLED=0 in .env defers it until the first agents.* request.
+        def _start_agents_runtime():
+            import os as _os
+            if _os.getenv("AGENTOS_ENABLED", "1") == "0":
+                return
+            try:
+                import agent_os_bridge
+                agent_os_bridge.start(speaker=_speak_and_notify(voice_manager))
+            except Exception as exc:
+                print(f"[agents] runtime not started: {exc}")
+        threading.Thread(target=_start_agents_runtime, name="agentos-start", daemon=True).start()
+
+        # (Telegram channel now starts above, outside safe mode.)
 
     performance_tracker.record_duration(
         MetricName.STARTUP, _STARTUP_STARTED, tags={"phase": "services_ready"}
@@ -708,8 +1117,9 @@ def main():
     def setup(icon):
         icon.visible = True
         threading.Thread(
-            target=jarvis_loop,
+            target=_supervised_voice_loop,
             args=(ui, tray, state, voice_manager),
+            name="voice-loop",
             daemon=True,
         ).start()
 
@@ -717,9 +1127,117 @@ def main():
     threading.Thread(target=tray.run, args=(setup,), daemon=True).start()
 
     ui.run()  # blocks on the main thread until "Quit Jarvis" is clicked
+    if not _stop_event.is_set():
+        # 2026-11-07 (watchdog log: every launch since 11-01 "quit normally"
+        # 15-40 s after start): the dashboard window closed -- its X button,
+        # or WebView2 disposing itself -- WITHOUT a quit request. Before the
+        # hard exit was added this left Jarvis running without a window;
+        # the hard exit turned it into Jarvis dying. A closed window is not a
+        # quit: keep listening (tray Quit / "quit" / Telegram still stop it).
+        print("[main] The dashboard window closed, but nobody asked me to quit -- I'm still running (tray icon).")
+        try:
+            state.set_lifecycle(LifecycleState.RUNNING, reason="ui_window_closed")
+        except Exception:
+            pass
+        threading.Thread(target=_restart_for_lost_window, name="ui-revive", daemon=True).start()
+        _stop_event.wait()
     crash_recovery.mark_clean_exit()
     state.set_lifecycle(LifecycleState.SHUTTING_DOWN, reason="ui_runtime_stopped")
 
 
+_EXIT_CODE = 0
+
+
+def _restart_for_lost_window() -> None:
+    """2026-11-14 (live log): the window died when Valorant started (twice on
+    11-09, again on 11-11), and the orb stayed gone until the next reboot. The
+    window can't be rebuilt in-process, so once no game is running, restart
+    cleanly (the watchdog relaunches). At most once per 10 minutes, so a
+    window that keeps dying can't cause a restart loop."""
+    import time as _t
+    from pathlib import Path as _P
+    marker = _P(__file__).with_name(".ui_revive")
+    try:
+        if _t.time() - marker.stat().st_mtime < 600:
+            print("[main] Window lost again within 10 minutes -- not restarting; use the tray to restart.")
+            return
+    except OSError:
+        pass
+    quiet_since = None
+    while not _stop_event.wait(15):
+        try:
+            import game_mode
+            gaming = game_mode.active() or bool(game_mode.running_games())
+        except Exception:
+            gaming = False
+        if gaming:
+            quiet_since = None
+            continue
+        quiet_since = quiet_since or _t.time()
+        if _t.time() - quiet_since >= 60:
+            try:
+                marker.touch()
+                _P(__file__).with_name(".restart_request").touch()
+                print("[main] Restarting to bring the window back.")
+            except OSError as exc:
+                print(f"[main] Couldn't request a restart: {exc}")
+            return
+
+
+def _acquire_single_instance(timeout: float = 25.0) -> bool:
+    """2026-11-01: one Jarvis at a time (two meant two voices answering).
+    Waits a little so a restart can take over from the instance that's exiting."""
+    import os as _os
+    if _os.name != "nt":
+        return True
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.CreateMutexW(None, False, "Local\\JarvisAssistantMain")
+    result = kernel32.WaitForSingleObject(handle, int(timeout * 1000))
+    if result in (0, 0x80):  # WAIT_OBJECT_0 / WAIT_ABANDONED (previous one crashed)
+        globals()["_INSTANCE_MUTEX"] = handle
+        return True
+    return False
+
+
+def _enable_crash_dumps() -> None:
+    """2026-11-01: Jarvis twice died with NOTHING in jarvis.log -- a native
+    crash (audio / ONNX / WebView) kills Python before it can log. faulthandler
+    writes the stack of every thread to logs/crash.log when that happens."""
+    try:
+        import faulthandler
+        from pathlib import Path as _P
+        crash_dir = _P(__file__).with_name("logs")
+        crash_dir.mkdir(exist_ok=True)
+        fh = open(crash_dir / "crash.log", "a", encoding="utf-8")
+        import datetime as _dt
+        fh.write(f"\n=== launch {_dt.datetime.now():%Y-%m-%d %H:%M:%S} ===\n")
+        fh.flush()
+        globals()["_CRASH_FILE"] = fh  # keep it open for the life of the process
+        faulthandler.enable(file=fh, all_threads=True)
+    except Exception as exc:
+        print(f"[main] crash dumps unavailable: {exc}")
+
+
 if __name__ == "__main__":
+    import os as _os
+    import sys as _sys
+    _enable_crash_dumps()
+    if not _acquire_single_instance():
+        print("[main] Jarvis is already running -- this copy is exiting.")
+        _sys.exit(0)
+    try:  # 2026-11-07: own taskbar identity (Jarvis + orb), not "Python"
+        import app_identity
+        app_identity.set_process_app_id()
+        app_identity.setup_in_background()
+    except Exception as _exc:
+        print(f"[app] identity: {_exc}")
     main()
+    try:
+        import logging as _logging
+        _logging.shutdown()
+    except Exception:
+        pass
+    # Hard exit: lingering daemon/audio threads must not keep the process
+    # alive (the watchdog reads this code: 0 = quit, 75 = restart).
+    _os._exit(_EXIT_CODE)

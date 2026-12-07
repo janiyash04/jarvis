@@ -26,10 +26,12 @@ friendly error messages.
 """
 
 import threading
+import re
 import time
 from pathlib import Path
 
 import config
+import os
 import context
 import conversation_log
 from prompts import PromptComposer
@@ -37,8 +39,16 @@ from prompts import PromptComposer
 _prompt_composer = PromptComposer(Path(__file__).with_name("prompts"))
 SYSTEM_INSTRUCTION = _prompt_composer.compose()
 
-FAST_MODEL = "gemini-3.1-flash-lite"  # default -- fast and free, used for nearly everything
-STRONG_MODEL = config.GEMINI_STRONG_MODEL  # only for questions that look like they need real reasoning
+# 2026-10-08: model LADDERS instead of single models. Every Gemini model has
+# its own free-tier quota, so when one is exhausted the next is tried before
+# anything degrades (see config.py). STRONG_MODEL / FAST_MODEL keep their old
+# meaning -- the first rung -- for everything that reads them.
+FAST_MODEL = getattr(config, "GEMINI_FAST_MODEL", "gemini-3.5-flash-lite")
+FAST_MODELS = tuple(dict.fromkeys(
+    (FAST_MODEL,) + tuple(getattr(config, "GEMINI_FAST_FALLBACKS", ()))
+))
+STRONG_MODELS = tuple(getattr(config, "GEMINI_STRONG_MODELS", ())) or (config.GEMINI_STRONG_MODEL,)
+STRONG_MODEL = STRONG_MODELS[0]  # only for questions that look like they need real reasoning
 
 # 2026-07-10: a deliberately conservative heuristic for "this needs more than
 # flash-lite" -- no extra API call to classify it (that would cost latency on
@@ -60,9 +70,67 @@ _HARD_KEYWORDS = (
 )
 
 
+# 2026-10-09 (live log): "type 'check now' into the message box" ran on the
+# fast flash-lite model, which chained low-level clicks, forgot window handles
+# and ran out of steps. Anything that means operating the screen goes to the
+# strong ladder, which plans better and hands off to computer.operate.
+_SCREEN_TASK_KEYWORDS = (
+    "on my screen", "on the screen", "click", "type ", "typing", "computer use",
+    "mouse", "keyboard", "fill in", "fill out", "finish the", "complete the",
+    "in chrome", "on the website", "on the page", "scroll", "drag",
+)
+
+
+_CODING_RE = re.compile(
+    r"\b(build|write|create|make|code|develop|program|implement|refactor|debug|fix)\b[^.?!]{0,60}"
+    r"\b(app|application|script|program|website|site|bot|extension|feature|function|class|api|game|"
+    r"backend|frontend|server|codebase|repo|project|bug|code)\b")
+
+
+# 2026-10-12 (eval): on "open Settings and tell me the Windows version" the
+# chat model chained raw mouse.click/keyboard.press calls blind instead of
+# handing the job to computer.operate, which watches the screen. On screen
+# tasks those raw tools are hidden so the only way to act is the watched one.
+_RAW_INPUT_TOOLS = frozenset({
+    "mouse.move", "mouse.click", "mouse.drag", "mouse.scroll", "keyboard.type",
+    "keyboard.press", "ui.run_steps", "cursor.hand_control",
+})
+
+
+def _is_screen_task(prompt: str) -> bool:
+    text = (prompt or "").lower()
+    return any(kw in text for kw in _SCREEN_TASK_KEYWORDS)
+
+
+class _ScreenTaskClient:
+    """Wraps any ModelClient and drops raw input tools from its tool list."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def send(self, prompt, *, tool_results=(), tools=()):
+        kept = [t for t in tools if str(t.get("name", "")) not in _RAW_INPUT_TOOLS]
+        return self._inner.send(prompt, tool_results=tool_results, tools=kept)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
 def _looks_hard(prompt: str) -> bool:
     text = prompt.lower()
     if len(prompt.split()) > 25:
+        return True
+    if any(kw in text for kw in _SCREEN_TASK_KEYWORDS):
+        return True
+    # 2026-10-12: heavy coding asks go to the strong ladder, which is
+    # better at choosing coding.handoff (Claude) than writing it itself.
+    if _CODING_RE.search(text):
+        return True
+    # 2026-10-11 (eval): flash-lite answered "4" to a 3 + 6 - 2 word problem.
+    # Anything with two or more numbers plus a quantity question needs real
+    # reasoning.
+    if len(re.findall(r"\d+(?:\.\d+)?", text)) >= 2 and re.search(
+            r"how (many|much|long|far)|total|left|remain|average|percent|per\b", text):
         return True
     return any(kw in text for kw in _HARD_KEYWORDS)
 
@@ -134,24 +202,47 @@ def cancel_active_requests() -> None:
         gateway.cancel()
     except Exception:
         pass
+    # 2026-10-08: a computer-use run lives inside a tool call; cancelling the
+    # turn must stop it too, or it keeps operating the screen unattended.
+    try:
+        import computer_use
+
+        if computer_use.is_running():
+            computer_use.stop_operating_computer()
+    except Exception:
+        pass
 
 
-def _run_turn(prompt: str, model: str, *, source: str = "voice"):
+def _run_turn(prompt: str, model: str, *, source: str = "voice", client=None):
     """One full grounded turn against a given model.
 
     Returns the runtime's TurnResult so callers can inspect the ledger and
     the guard's decision, not just the text.
+
+    2026-10-08: ``client`` lets a non-Gemini ModelClient (free_brain) run the
+    exact same grounded turn -- same gateway, ledger and truthfulness guard.
     """
     from agent.model_client import GeminiModelClient
     from agent.runtime import handle_request
 
     annotated = f"{context.snapshot(prompt)}\n{prompt}"
 
-    client = GeminiModelClient(
-        model=model,
-        system_instruction=_prompt_composer.compose(prompt),
-        history=_seed_history(),
-    )
+    if client is None:
+        # 2026-10-23 (eval): a 504 on 3.8 Flash cost 90 s x 2 tries before the
+        # ladder moved on, so a word problem took 2 minutes. Strong models
+        # have the rest of the ladder behind them: fail fast instead.
+        client = GeminiModelClient(
+            model=model,
+            system_instruction=_prompt_composer.compose(prompt),
+            history=_seed_history(),
+            # 2026-11-01 (eval): a hung primary cost 60 s before failover
+            # ("what's in front" took 67 s). Everyday turns finish in a few
+            # seconds; 20 s means a stuck call fails over fast.
+            timeout_seconds=40.0 if model in STRONG_MODELS else float(os.getenv("FAST_MODEL_TIMEOUT", "20")),
+        )
+
+    if _is_screen_task(prompt):
+        client = _ScreenTaskClient(client)
 
     result = handle_request(
         annotated,
@@ -171,6 +262,14 @@ def _run_turn(prompt: str, model: str, *, source: str = "voice"):
     # identical 429 produced "I couldn't reach my language model just then"
     # twice in a row, with no fallback at all. Re-raise here so the seam
     # between the loop and this module carries failures the way it used to.
+    # 2026-10-08 metacognition: review every finished turn (no model call).
+    try:
+        import metacog
+
+        metacog.observe_turn(prompt, result)
+    except Exception:
+        pass
+
     if result.provider_failed:
         raise ProviderTurnError(result.provider_error or result.loop.stopped_because)
     return result
@@ -204,50 +303,171 @@ def _log_trace(trace) -> None:
         pass
 
 
-def _ask_fast(prompt: str) -> str:
+# 2026-10-08: per-model cooldowns for the ladders. model -> unix time it may
+# be tried again. A 404 parks a model until restart; a per-day 429 until
+# local midnight; a per-minute 429 for two minutes.
+_model_cooldown: dict[str, float] = {}
+
+
+def _is_quota_error(e: Exception) -> bool:
+    text = str(e).lower()
+    return "429" in text or "resource_exhausted" in text or "quota" in text
+
+
+def _is_missing_model(e: Exception) -> bool:
+    text = str(e).lower()
+    return "404" in text or "not_found" in text or "not found" in text
+
+
+def _is_busy(e: Exception) -> bool:
+    text = str(e).lower()
+    return any(m in text for m in ("503", "504", "500", "unavailable", "overloaded",
+                                   "high demand", "deadline", "timed out", "timeout"))
+
+
+def _is_connection_error(e: Exception) -> bool:
+    text = f"{type(e).__name__} {e}".lower()
+    return any(m in text for m in ("connection", "connecterror", "network", "ssl", "reset by peer",
+                                   "name resolution", "remote end closed"))
+
+
+def _note_model_failure(model: str, e: Exception) -> None:
+    """Park a model that failed in a way that won't fix itself this turn."""
+    text = str(e).lower()
+    if _is_missing_model(e):
+        _model_cooldown[model] = float("inf")
+        print(f"[gemini_client] {model} doesn't exist for this API key -- skipping it until restart. Fix GEMINI_*_MODELS in .env.")
+    elif _is_quota_error(e):
+        import datetime as _dt
+        if "perday" in text.replace("_", "").replace("-", "") or "per day" in text:
+            now = _dt.datetime.now()
+            midnight = (now + _dt.timedelta(days=1)).replace(hour=0, minute=0, second=5, microsecond=0)
+            _model_cooldown[model] = time.time() + (midnight - now).total_seconds()
+            print(f"[gemini_client] {model} daily quota exhausted -- skipping it until midnight.")
+        else:
+            _model_cooldown[model] = time.time() + 120
+            print(f"[gemini_client] {model} rate-limited -- skipping it for two minutes.")
+
+
+def _direct() -> bool:
+    """True when turns go straight to the primary Gemini model (see config)."""
+    return getattr(config, "BRAIN_ROUTING", "direct") != "smart"
+
+
+def _ready(models) -> list:
+    now = time.time()
+    return [m for m in models if _model_cooldown.get(m, 0.0) <= now]
+
+
+def _ask_free_chain(prompt: str):
+    """2026-10-08: when every Gemini model is out of quota, try the free
+    OpenAI-compatible providers (free_brain.py) -- WITH tools, through the
+    same grounded turn. Returns the reply text, or None if none could help."""
     try:
-        result = _run_turn(prompt, FAST_MODEL)
-    except Exception as e:
-        if not _is_transient(e):
-            raise
-        print(f"[gemini_client] Transient error ({e}) -- retrying once after a short pause.")
-        time.sleep(2)
-        result = _run_turn(prompt, FAST_MODEL)
-    return result.text or "I'm not sure how to respond to that."
+        import free_brain
+    except Exception as exc:
+        print(f"[gemini_client] free_brain unavailable ({exc}).")
+        return None
+    for provider in free_brain.available():
+        client = free_brain.OpenAICompatModelClient(
+            provider,
+            system_instruction=_prompt_composer.compose(prompt),
+            history=free_brain.history(provider.history_turns),
+        )
+        try:
+            result = _run_turn(prompt, provider.model, client=client)
+        except Exception as exc:
+            free_brain.mark_failure(provider.name, exc)
+            continue
+        print(f"[gemini_client] Answered with free provider {provider.name} ({provider.model}).")
+        return result.text or "I'm not sure how to respond to that."
+    return None
+
+
+def _ask_fast(prompt: str) -> str:
+    """The everyday path. Walks the fast ladder; if every fast model is out
+    of quota, tries the free providers before giving up (the caller's
+    _friendly_error then tries the local model)."""
+    last_error = None
+    for model in _ready(FAST_MODELS) or [FAST_MODEL]:
+        try:
+            try:
+                result = _run_turn(prompt, model)
+            except Exception as e:
+                if not _is_transient(e):
+                    raise
+                print(f"[gemini_client] Transient error ({e}) -- retrying once after a short pause.")
+                time.sleep(2)
+                result = _run_turn(prompt, model)
+            return result.text or "I'm not sure how to respond to that."
+        except Exception as e:
+            last_error = e
+            if _cancel_event.is_set():
+                raise
+            if not (_is_quota_error(e) or _is_missing_model(e)):
+                # Direct mode falls back only when the ENDPOINT failed
+                # (5xx, timeout, connection) -- a 400 is a bad request that
+                # another model would reject too.
+                if not (_direct() and (_is_busy(e) or _is_connection_error(e))):
+                    raise
+                # Direct mode: the primary failed (timeout, 5xx, ...) --
+                # this is exactly when fallback is allowed.
+                print(f"[gemini_client] {model} failed ({type(e).__name__}) -- falling back.")
+                continue
+            _note_model_failure(model, e)
+    if _direct() and STRONG_MODELS and not _cancel_event.is_set():
+        for model in _ready(STRONG_MODELS):
+            try:
+                result = _run_turn(prompt, model)
+                print(f"[gemini_client] Fallback answered with {model}.")
+                return result.text or "I'm not sure how to respond to that."
+            except Exception as e:
+                last_error = e
+                _note_model_failure(model, e)
+    free = _ask_free_chain(prompt)
+    if free is not None:
+        return free
+    raise last_error if last_error is not None else ProviderTurnError("no fast model available")
 
 
 def _ask_strong(prompt: str) -> str:
     """One-off call to a stronger model for a question that looks like it
     needs real reasoning -- 2026-07-10. Falls back to the fast model on any
     failure so a problem with the stronger tier (quota, availability, etc.)
-    never leaves Jarvis silent."""
+    never leaves Jarvis silent.
+
+    2026-10-08: walks the free strong ladder (3.8 -> 3.7 -> 3.6 -> 3.5 Flash),
+    then the free gpt-oss-120b class providers, and only THEN the fast model.
+    """
     global _strong_model_disabled, _strong_disabled_until
     try:
-        result = _run_turn(prompt, STRONG_MODEL)
-        return result.text or "I'm not sure how to respond to that."
+        last_error = None
+        for model in _ready(STRONG_MODELS):
+            try:
+                result = _run_turn(prompt, model)
+                return result.text or "I'm not sure how to respond to that."
+            except Exception as e:
+                last_error = e
+                _note_model_failure(model, e)
+                if _is_busy(e):
+                    # 2026-10-09 (live log 17:06): 3.8 Flash 503'd and the turn
+                    # fell straight to flash-lite, skipping 3.7/3.6/3.5 Flash.
+                    _model_cooldown[model] = time.time() + 180
+                    print(f"[gemini_client] {model} is busy -- trying the next strong model.")
+                    continue
+                if not (_is_quota_error(e) or _is_missing_model(e)):
+                    raise  # an unexpected failure: don't burn the whole ladder on it
+        remaining = _ready(STRONG_MODELS)
+        if not remaining:
+            soonest = min((_model_cooldown.get(m, 0.0) for m in STRONG_MODELS), default=0.0)
+            _strong_disabled_until = soonest
+            _strong_model_disabled = soonest == float("inf")
+        free = _ask_free_chain(prompt)
+        if free is not None:
+            return free
+        raise last_error if last_error is not None else ProviderTurnError("every strong model is cooling down")
     except Exception as e:
-        # 2026-07-10 fix (log-verified): when the strong model is
-        # misconfigured/unavailable (404 NOT_FOUND), every single "hard"
-        # question was paying a doomed extra API round-trip before falling
-        # back. A permanent-looking failure now disables escalation for the
-        # rest of the process instead of retrying it forever.
-        text = str(e).lower()
-        if "404" in text or "not_found" in text or "not found" in text:
-            _strong_model_disabled = True
-            print(f"[gemini_client] {STRONG_MODEL} doesn't exist for this API key -- disabling escalation until restart. Set GEMINI_STRONG_MODEL in .env to a valid model.")
-        elif "429" in text or "resource_exhausted" in text or "quota" in text:
-            # 2026-07-15 bug fix: a per-DAY quota error disables escalation
-            # until local midnight; a per-minute one backs off for two minutes.
-            import datetime as _dt
-            if "perday" in text.replace("_", "").replace("-", "") or "per day" in text:
-                now = _dt.datetime.now()
-                midnight = (now + _dt.timedelta(days=1)).replace(hour=0, minute=0, second=5, microsecond=0)
-                _strong_disabled_until = time.time() + (midnight - now).total_seconds()
-                print(f"[gemini_client] {STRONG_MODEL} daily quota exhausted -- escalation paused until midnight.")
-            else:
-                _strong_disabled_until = time.time() + 120
-                print(f"[gemini_client] {STRONG_MODEL} rate-limited -- escalation paused for two minutes.")
-        print(f"[gemini_client] Escalation to {STRONG_MODEL} failed ({e}) -- using the fast model for this turn instead.")
+        print(f"[gemini_client] Escalation failed ({e}) -- using the fast model for this turn instead.")
         return _ask_fast(prompt)
 
 
@@ -263,8 +483,8 @@ def ask(prompt: str) -> str:
         return local
 
     # 2026-07-16 Tier 1: hand easy, provably tool-free turns to the local
-    # Ollama model BEFORE spending a Gemini request.
-    local_reply = router.try_local_model(prompt, is_hard=_looks_hard(prompt))
+    # Ollama model BEFORE spending a Gemini request. Skipped in direct mode.
+    local_reply = None if _direct() else router.try_local_model(prompt, is_hard=_looks_hard(prompt))
     if local_reply is not None:
         print("[router] Answered with the local model (no Gemini request).")
         conversation_log.log_turn("user", prompt)
@@ -281,19 +501,38 @@ def ask(prompt: str) -> str:
             gateway.reset_cancel()
         except Exception:
             pass
-        return _ask_locked(prompt)
+
+        # 2026-10-11 local-first quick commands (escalate.py): the local model
+        # gets first shot at short commands WITH safe tools; its answer is
+        # kept only if the ledger proves the work happened, otherwise the
+        # cloud takes over knowing what already ran.
+        cloud_prompt = None
+        if _direct():
+            return _ask_locked(prompt)
+        try:
+            import escalate
+
+            local_cmd = escalate.try_local_command(prompt, _run_turn)
+            if local_cmd.text is not None and not _cancel_event.is_set():
+                conversation_log.log_turn("user", prompt)
+                conversation_log.log_turn("model", local_cmd.text)
+                return local_cmd.text
+            if local_cmd.note:
+                cloud_prompt = f"{local_cmd.note}\n{prompt}"
+        except Exception as e:
+            print(f"[escalate] Local-first step skipped ({e}).")
+        if _cancel_event.is_set():
+            return "Cancelled."
+        return _ask_locked(prompt, cloud_prompt=cloud_prompt)
 
 
-def _ask_locked(prompt: str) -> str:
+def _ask_locked(prompt: str, *, cloud_prompt: str | None = None) -> str:
     try:
-        escalate = (
-            _looks_hard(prompt)
-            and not _strong_model_disabled
-            and time.time() >= _strong_disabled_until
-        )
+        escalate = not _direct() and _looks_hard(prompt) and bool(_ready(STRONG_MODELS))
         if escalate:
-            print(f"[gemini_client] '{prompt}' looks like it needs real reasoning -- escalating to {STRONG_MODEL}.")
-        reply = _ask_strong(prompt) if escalate else _ask_fast(prompt)
+            print(f"[gemini_client] '{prompt}' looks like it needs real reasoning -- escalating to {_ready(STRONG_MODELS)[0]}.")
+        turn_prompt = cloud_prompt or prompt
+        reply = _ask_strong(turn_prompt) if escalate else _ask_fast(turn_prompt)
         if _cancel_event.is_set():
             return "Cancelled."
 

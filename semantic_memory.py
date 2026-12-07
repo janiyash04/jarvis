@@ -40,30 +40,85 @@ def _conn() -> sqlite3.Connection:
 
 def _settings():
     import config
-    url = getattr(config, "OLLAMA_URL", "http://localhost:11434").rstrip("/")
+    url = getattr(config, "OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    # 2026-10-23 (latency profile): "localhost" tries IPv6 first on Windows;
+    # every embedding paid ~4 s of connect time before falling back.
+    url = url.replace("://localhost", "://127.0.0.1")
     model = getattr(config, "OLLAMA_EMBED_MODEL", "nomic-embed-text")
     return url, model
 
 
-def embed(text: str, *, timeout: float = 20.0):
+# 2026-10-23 (latency profile): two embeddings per message cost 8 of the 9.7 s
+# a simple question took. Now: short timeout, a small cache (the same message
+# is embedded twice per turn), the embed model kept warm in Ollama, and a
+# breaker that skips semantic recall for a while when Ollama is slow or down
+# -- memory falls back to keyword search, exactly as before.
+_cache: dict[str, list] = {}
+_CACHE_MAX = 256
+_breaker_until = 0.0
+QUERY_TIMEOUT = 1.5
+
+
+def embed(text: str, *, timeout: float = QUERY_TIMEOUT):
     """Returns an embedding vector for `text`, or None on any failure (Ollama
-    down, embed model not pulled, etc.). Never raises."""
+    down, embed model not pulled, slow, etc.). Never raises."""
+    global _breaker_until
+    import time as _time
+
     text = (text or "").strip()
     if not text:
         return None
+    if text in _cache:
+        return _cache[text]
+    try:
+        import game_mode
+        if game_mode.active():
+            return None  # game mode: keep the embed model unloaded
+    except Exception:
+        pass
+    if _time.time() < _breaker_until:
+        return None
     url, model = _settings()
-    payload = json.dumps({"model": model, "prompt": text}).encode("utf-8")
+    payload = json.dumps({"model": model, "prompt": text, "keep_alive": "30m"}).encode("utf-8")
     req = urllib.request.Request(
         f"{url}/api/embeddings", data=payload,
         headers={"Content-Type": "application/json"},
     )
+    started = _time.time()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8", errors="ignore"))
         vec = body.get("embedding")
-        return vec if isinstance(vec, list) and vec else None
+        vec = vec if isinstance(vec, list) and vec else None
     except Exception:
+        vec = None
+    if vec is None:
+        _breaker_until = _time.time() + 600  # try again in 10 minutes
         return None
+    if _time.time() - started > timeout:
+        _breaker_until = _time.time() + 600
+    if len(_cache) >= _CACHE_MAX:
+        _cache.pop(next(iter(_cache)))
+    _cache[text] = vec
+    return vec
+
+
+def warm_up() -> None:
+    """Load the embed model in the background at startup (a cold load can
+    take several seconds), so the first real question doesn't pay for it."""
+    import threading
+
+    def _go():
+        global _breaker_until
+        if embed("warm up", timeout=60.0) is not None:
+            _breaker_until = 0.0
+    threading.Thread(target=_go, name="embed-warmup", daemon=True).start()
+
+
+def reset_breaker() -> None:
+    global _breaker_until
+    _breaker_until = 0.0
+    _cache.clear()
 
 
 def _cosine(a, b) -> float:

@@ -1,0 +1,103 @@
+/* Core + Ambient redesign and natural mode switching (2026-11-08).
+   One orb travels between modes: big and centred in Core, resting above the
+   clock in Ambient, the hero in the Dashboard. Same tokens as everything else. */
+
+/* ---------- shared chrome in every full-window mode ---------- */
+body[data-layout="full"]{background:var(--j-bg) !important}
+body[data-layout="full"] #grid, body[data-layout="full"] #vignette, body[data-layout="full"] #notch{opacity:0 !important}
+body[data-layout="full"] #root{background:radial-gradient(1200px 600px at 75% -10%,color-mix(in srgb,var(--j-accent) 10%,transparent),transparent 60%),
+  radial-gradient(900px 500px at -10% 110%,color-mix(in srgb,var(--j-violet) 8%,transparent),transparent 60%),var(--j-bg) !important}
+body[data-layout="full"] #command-bar{background:transparent !important;border-bottom:1px solid var(--j-line) !important;font-family:var(--j-font)}
+body[data-layout="full"] #workspace-label, body[data-layout="full"] .brand-copy span{display:none !important}
+body[data-layout="full"] .brand-mark{background:none !important;border:0 !important;box-shadow:none !important;padding:0 !important;width:32px !important;height:32px !important}
+body[data-layout="full"] .brand-mark img{width:32px;height:32px;display:block}
+body[data-layout="full"] .brand-copy strong{font-family:var(--j-display) !important;letter-spacing:.02em !important;text-transform:none !important;font-weight:600}
+body[data-layout="full"] #system-state, body[data-layout="full"] #privacy-state{font-family:var(--j-font) !important;letter-spacing:.02em !important;
+  font-size:var(--t-caption) !important;text-transform:none !important;border-radius:var(--r-full) !important;background:var(--j-fill) !important;border:1px solid var(--j-line2) !important}
+body[data-layout="full"] #system-state-text{text-transform:lowercase}
+body[data-layout="full"] #system-state-text::first-letter{text-transform:uppercase}
+body[data-layout="full"] #header-clock{font-family:var(--j-display) !important;letter-spacing:.02em !important;color:var(--j-text) !important;font-size:var(--t-headline) !important}
+body[data-layout="full"] #dock{background:color-mix(in srgb,var(--j-surface) 92%,transparent) !important;border:1px solid var(--j-line2) !important;
+  border-radius:var(--r-lg) !important;backdrop-filter:blur(12px)}
+body[data-layout="full"] .dock-btn{font-family:var(--j-font) !important;letter-spacing:.01em !important;border-radius:var(--r-md) !important}
+body[data-layout="full"] .dock-label{text-transform:none !important;font-size:var(--t-footnote) !important}
+body[data-layout="full"] #ring-wrap{display:none !important}
+body.mini #ring-wrap{display:block !important}
+
+/* ---------- the stage shared by Core and Ambient ---------- */
+#view-core.mode-view, #view-ambient.mode-view{align-items:center;justify-content:center;padding:64px 24px 112px;box-sizing:border-box}
+.j-stage{display:flex;flex-direction:column;align-items:center;text-align:center;width:min(640px,100%);font-family:var(--j-font);color:var(--j-text)}
+.j-orb{display:block;cursor:pointer;view-transition-name:none}
+/* only the visible mode's orb takes part in the morph */
+#view-core.active .j-orb, #view-ambient.active .j-orb, #view-dash.active #d2-orb{view-transition-name:j-orb}
+#command-bar{view-transition-name:j-header}
+#dock{view-transition-name:j-dock}
+
+/* ---------- Core ---------- */
+#core-orb{width:min(240px,30vh);height:min(240px,30vh);margin-bottom:8px}
+#view-core .j-state{position:static !important;font-size:var(--t-footnote) !important;letter-spacing:.02em !important;color:var(--j-dim);
+  font-family:var(--j-font) !important;text-transform:none !important;margin:0 0 12px;transition:color var(--m-base) var(--m-ease)}
+#view-core #core-title{position:static;margin:0;font-family:var(--j-display);font-size:var(--t-hero);font-weight:600;letter-spacing:-.01em;line-height:1.15;color:var(--j-text)}
+#view-core #core-subtitle{position:static;margin:8px 0 0;font-size:var(--t-body);color:var(--j-dim);max-width:none}
+.j-caption{display:none;flex-direction:column;gap:4px;margin:16px 0 0;max-width:560px}
+.j-caption.on{display:flex;animation:jIn var(--m-enter) var(--m-ease) both}
+#core-you{font-size:var(--t-footnote);color:var(--j-faint)}
+#core-reply{font-size:var(--t-headline);line-height:1.45;color:var(--j-text);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.j-ask{display:flex;align-items:center;gap:12px;width:min(560px,100%);height:52px;margin:24px 0 0;padding:0 8px 0 16px;border-radius:var(--r-lg);
+  background:linear-gradient(90deg,color-mix(in srgb,var(--j-accent) 6%,transparent),color-mix(in srgb,var(--j-violet) 5%,transparent)),var(--j-surface);
+  border:1px solid var(--j-line2);color:var(--j-faint);box-sizing:border-box;cursor:text;
+  transition:border-color var(--m-base) var(--m-ease),box-shadow var(--m-base) var(--m-ease)}
+.j-ask:focus-within{border-color:color-mix(in srgb,var(--j-accent) 55%,transparent);box-shadow:0 0 0 4px color-mix(in srgb,var(--j-accent) 12%,transparent);color:var(--j-accent)}
+.j-ask input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--j-text);font:inherit;font-size:var(--t-headline)}
+.j-ask input::placeholder{color:var(--j-faint)}
+.j-ask input:focus-visible{box-shadow:none !important}
+.j-ask kbd{font:inherit;font-size:var(--t-caption);color:var(--j-faint);border:1px solid var(--j-line2);border-radius:var(--r-sm);padding:2px 6px}
+#view-core #core-actions{position:static;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:16px 0 0;max-width:none}
+.j-chip{border:1px solid var(--j-line2);background:var(--j-fill);color:var(--j-dim);font:inherit;font-size:var(--t-footnote);
+  padding:8px 12px;border-radius:var(--r-full);cursor:pointer;white-space:nowrap;
+  transition:color var(--m-fast) var(--m-ease),border-color var(--m-fast) var(--m-ease),background var(--m-fast) var(--m-ease)}
+.j-chip:hover{color:var(--j-text);border-color:color-mix(in srgb,var(--j-accent) 50%,transparent);background:color-mix(in srgb,var(--j-accent) 8%,transparent)}
+
+/* ---------- Ambient: a quiet clock; chrome sleeps until you move the mouse ---------- */
+#amb-orb{width:min(150px,20vh);height:min(150px,20vh);margin-bottom:16px;opacity:.9}
+#view-ambient #ambient-clock{font-family:var(--j-display) !important;font-size:var(--t-clock) !important;font-weight:200;letter-spacing:-.02em !important;
+  text-indent:0 !important;line-height:1;color:var(--j-text) !important;font-variant-numeric:tabular-nums;text-shadow:none !important}
+#view-ambient #ambient-date{font-family:var(--j-font);font-size:var(--t-headline) !important;letter-spacing:.01em !important;text-indent:0 !important;
+  color:var(--j-dim) !important;margin:12px 0 0;text-transform:none}
+.j-hint{margin:32px 0 0;font-size:var(--t-footnote);color:var(--j-faint);opacity:0;transition:opacity var(--m-slow) var(--m-ease)}
+body.j-awake .j-hint{opacity:1}
+body[data-layout="full"][data-mode="ambient"] #command-bar, body[data-layout="full"][data-mode="ambient"] #dock{opacity:0;transition:opacity var(--m-slow) var(--m-ease)}
+body[data-layout="full"][data-mode="ambient"].j-awake #command-bar, body[data-layout="full"][data-mode="ambient"].j-awake #dock{opacity:1}
+body[data-layout="full"][data-mode="ambient"]:not(.j-awake){cursor:none}
+
+/* ---------- switching ---------- */
+@keyframes jIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.mode-view.active .j-stage > *:not(.j-orb){animation:jIn var(--m-slow) var(--m-ease) both}
+.mode-view.active .j-stage > :nth-child(3){animation-delay:.04s}
+.mode-view.active .j-stage > :nth-child(4){animation-delay:.08s}
+.mode-view.active .j-stage > :nth-child(n+5){animation-delay:.12s}
+.mode-view{animation:none !important}
+::view-transition-group(j-orb){animation-duration:var(--m-slow);animation-timing-function:var(--m-ease)}
+::view-transition-old(root), ::view-transition-new(root){animation-duration:.3s}
+::view-transition-old(j-orb), ::view-transition-new(j-orb){animation-duration:var(--m-slow);mix-blend-mode:normal}
+@media (prefers-reduced-motion: reduce){
+  .mode-view.active .j-stage > *{animation:none !important}
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*){animation:none !important}
+}
+body.reduced-motion .mode-view.active .j-stage > *{animation:none !important}
+@media (max-height:720px){ #core-orb{width:160px;height:160px} #view-core .j-ask{margin-top:16px} }
+
+/* polish (2026-11-08): no legacy HUD circles or grid behind the stage, signals stay right,
+   state colours come from the body state classes (aegis.css forces cyan with !important) */
+body[data-layout="full"] #root::before, body[data-layout="full"] #root::after{display:none !important}
+body[data-layout="full"] .command-signals{margin-left:auto}
+body[data-layout="full"] #view-core .j-state{color:var(--j-dim) !important;text-shadow:none !important;font-weight:500 !important;bottom:auto !important}
+body.d2-listening #view-core .j-state{color:var(--j-listening) !important}
+body.d2-thinking #view-core .j-state{color:var(--j-thinking) !important}
+body.d2-speaking #view-core .j-state{color:var(--j-speaking) !important}
+body.d2-error #view-core .j-state{color:var(--j-error) !important}
+.mode-view.active .j-stage > .j-hint{animation:none}
+
+/* header: brand left, signals right (the centre label is gone) */
+body[data-layout="full"] #command-bar{grid-template-columns:auto 1fr auto !important}
+body[data-layout="full"] .command-signals{grid-column:3;justify-self:end}

@@ -1,0 +1,89 @@
+/* Jarvis companion: the everyday UI (2026-11-07).
+   orb   -- a small living orb in the corner. That's all you see when idle.
+   pill  -- while you talk: the orb + a one-line live caption. No focus steal.
+   panel -- click the orb (or Jarvis has something to show): chat + cards + typing.
+   full  -- the big dashboard, only when you ask for it or a map/web/camera needs room. */
+:root{
+  /* aliases of tokens.css -- define nothing new here */
+  --cp-bg:var(--j-bg-raised); --cp-bg2:var(--j-surface2); --cp-line:var(--j-line); --cp-line2:var(--j-line2);
+  --cp-text:var(--j-text); --cp-dim:var(--j-dim); --cp-faint:var(--j-faint);
+  --cp-accent:var(--j-accent); --cp-accent2:var(--j-violet); --cp-ok:var(--j-ok); --cp-warn:var(--j-warn); --cp-err:var(--j-err);
+  --cp-font:var(--j-font); --cp-display:var(--j-display);
+}
+#companion{display:none;position:fixed;inset:0;font-family:var(--cp-font);color:var(--cp-text);
+  -webkit-font-smoothing:antialiased;user-select:none;overflow:hidden}
+body[data-layout="orb"] #root, body[data-layout="pill"] #root, body[data-layout="panel"] #root{display:none !important}
+body[data-layout="orb"], body[data-layout="pill"], body[data-layout="panel"]{background:var(--cp-bg) !important}
+body[data-layout="orb"] #companion, body[data-layout="pill"] #companion, body[data-layout="panel"] #companion{display:block}
+#companion > section{display:none;position:absolute;inset:0}
+body[data-layout="orb"] #cp-orb, body[data-layout="pill"] #cp-pill, body[data-layout="panel"] #cp-panel{display:flex}
+
+/* ---------- orb ---------- */
+#cp-orb{align-items:center;justify-content:center;background:radial-gradient(circle at 50% 40%,var(--j-orb-glow) 0,var(--j-orb-edge) 70%)}
+#cp-orb canvas{width:100%;height:100%;display:block}
+#cp-orb-hit{position:absolute;inset:18%;border-radius:50%;border:0;background:transparent;cursor:pointer;outline:none}
+#cp-orb-hit:focus-visible{box-shadow:var(--focus-ring)}
+#cp-orb .cp-badge{position:absolute;top:9%;right:9%;width:12px;height:12px;border-radius:50%;background:var(--cp-warn);
+  box-shadow:0 0 0 2px var(--j-bg);display:none}
+#companion[data-unread="true"] #cp-orb .cp-badge{display:block}
+
+/* ---------- pill ---------- */
+#cp-pill{align-items:center;gap:12px;padding:0 16px 0 8px;background:linear-gradient(180deg,var(--j-pill-top),var(--j-pill-bottom));
+  border:1px solid var(--cp-line2);border-radius:var(--r-full);box-sizing:border-box}
+#cp-pill canvas{width:46px;height:46px;flex:0 0 46px;cursor:pointer}
+#cp-caption{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;cursor:pointer}
+#cp-you{font-size:var(--t-footnote);color:var(--cp-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cp-reply{font-size:var(--t-body);line-height:1.3;color:var(--cp-text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#cp-reply:empty::before{content:attr(data-placeholder);color:var(--cp-dim)}
+#cp-wave{display:flex;align-items:center;gap:4px;height:22px;flex:0 0 auto}
+#cp-wave i{display:block;width:3px;border-radius:2px;background:var(--cp-accent);height:4px;transition:height var(--m-fast) var(--m-ease)}
+.cp-icon-btn{flex:0 0 auto;width:28px;height:28px;border-radius:50%;border:0;background:rgba(255,255,255,.06);color:var(--cp-dim);
+  display:grid;place-items:center;cursor:pointer;font-size:var(--t-body);line-height:1;padding:0}
+.cp-icon-btn:hover{background:rgba(255,255,255,.12);color:var(--cp-text)}
+.cp-icon-btn[aria-pressed="true"]{background:color-mix(in srgb,var(--j-accent) 18%,transparent);color:var(--cp-accent)}
+
+/* ---------- panel ---------- */
+#cp-panel{flex-direction:column;background:linear-gradient(180deg,var(--j-panel-top) 0,var(--j-panel-bottom) 100%);border:1px solid var(--cp-line2);
+  border-radius:22px;box-sizing:border-box;overflow:hidden}
+#cp-head{display:flex;align-items:center;gap:8px;padding:16px 16px 12px 16px;border-bottom:1px solid var(--cp-line)}
+#cp-head canvas{width:34px;height:34px;flex:0 0 34px}
+#cp-title{flex:1;min-width:0}
+#cp-title b{display:block;font-family:var(--cp-display);font-size:var(--t-headline);font-weight:600;letter-spacing:.01em}
+#cp-status{display:flex;align-items:center;gap:6px;font-size:var(--t-footnote);color:var(--cp-dim)}
+#cp-status i{width:7px;height:7px;border-radius:50%;background:var(--cp-faint)}
+#companion[data-voice="listening"] #cp-status i{background:var(--j-listening);box-shadow:0 0 8px var(--j-listening)}
+#companion[data-voice="thinking"] #cp-status i{background:var(--j-thinking);box-shadow:0 0 8px var(--j-thinking)}
+#companion[data-voice="speaking"] #cp-status i{background:var(--j-speaking);box-shadow:0 0 8px var(--j-speaking)}
+#companion[data-voice="error"] #cp-status i{background:var(--j-error)}
+#cp-thread{flex:1;overflow-y:auto;padding:16px 16px 6px;display:flex;flex-direction:column;gap:8px;scroll-behavior:smooth;user-select:text}
+#cp-thread::-webkit-scrollbar{width:8px}#cp-thread::-webkit-scrollbar-thumb{background:rgba(255,255,255,.10);border-radius:8px}
+.cp-msg{max-width:86%;padding:8px 12px;border-radius:16px;font-size:var(--t-body);line-height:1.42;white-space:pre-wrap;word-wrap:break-word;
+  animation:cpIn var(--m-base) var(--m-ease) both}
+.cp-msg.ai{align-self:flex-start;background:var(--cp-bg2);border:1px solid var(--cp-line);border-bottom-left-radius:6px}
+.cp-msg.user{align-self:flex-end;background:var(--j-user-bubble);color:var(--j-text);border-bottom-right-radius:6px}
+.cp-msg.sys{align-self:center;background:none;color:var(--cp-faint);font-size:var(--t-footnote);padding:2px 0}
+.cp-card{align-self:stretch;background:var(--cp-bg2);border:1px solid var(--cp-line2);border-radius:16px;overflow:hidden;animation:cpIn var(--m-enter) var(--m-ease) both}
+.cp-card header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--cp-line)}
+.cp-card header b{flex:1;font-size:var(--t-callout);font-weight:600;letter-spacing:.02em}
+.cp-card header span{font-size:var(--t-caption);color:var(--cp-faint);text-transform:uppercase;letter-spacing:.08em}
+.cp-card .cp-card-body{padding:8px 12px;font-size:var(--t-callout);line-height:1.5;color:var(--cp-dim);white-space:pre-wrap;max-height:260px;overflow:auto;user-select:text}
+.cp-card.collapsed .cp-card-body{max-height:84px;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent)}
+.cp-card a{color:var(--cp-accent)}
+.cp-empty{margin:auto;text-align:center;color:var(--cp-faint);font-size:var(--t-callout);line-height:1.6;padding:20px}
+.cp-empty b{display:block;color:var(--cp-text);font-family:var(--cp-display);font-size:var(--t-title);font-weight:600;margin-bottom:4px}
+#cp-chips{display:flex;gap:6px;padding:4px 16px 8px;overflow-x:auto;scrollbar-width:none}
+#cp-chips::-webkit-scrollbar{display:none}
+.cp-chip{flex:0 0 auto;border:1px solid var(--cp-line2);background:rgba(255,255,255,.03);color:var(--cp-dim);font:inherit;font-size:var(--t-footnote);
+  padding:6px 12px;border-radius:var(--r-full);cursor:pointer;white-space:nowrap}
+.cp-chip:hover{color:var(--cp-text);border-color:color-mix(in srgb,var(--j-accent) 50%,transparent);background:color-mix(in srgb,var(--j-accent) 8%,transparent)}
+#cp-input{display:flex;align-items:flex-end;gap:8px;margin:0 12px 12px;padding:6px 6px 6px 16px;border-radius:18px;
+  background:var(--j-sunken);border:1px solid var(--cp-line2)}
+#cp-input:focus-within{border-color:color-mix(in srgb,var(--j-accent) 55%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--j-accent) 12%,transparent)}
+#cp-text{flex:1;resize:none;border:0;outline:0;background:transparent;color:var(--cp-text);font:inherit;font-size:var(--t-body);line-height:1.4;
+  max-height:110px;min-height:22px;padding:6px 0;user-select:text}
+#cp-text::placeholder{color:var(--cp-faint)}
+#cp-send{width:34px;height:34px;border-radius:50%;border:0;background:var(--cp-accent);color:var(--j-on-accent);cursor:pointer;display:grid;place-items:center;padding:0}
+#cp-send:disabled{background:rgba(255,255,255,.10);color:var(--cp-faint);cursor:default}
+#cp-mic{width:34px;height:34px}
+.cp-kbd{font-size:var(--t-caption);color:var(--cp-faint);text-align:center;padding:0 0 8px}
+@keyframes cpIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}

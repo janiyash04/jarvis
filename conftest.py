@@ -65,3 +65,22 @@ def permissive_gateway():
         authorizer=lambda spec, args: AuthorizationDecision(True),
         verifier=lambda spec, args, raw: (True, {"verified": True}),
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_telegram(monkeypatch):
+    """2026-11-23: an AgentOS test announced through the REAL Telegram bot
+    (token from .env) -- running the suite on the PC would have messaged the
+    owner. Tests never reach Telegram or the relay; a test that needs the
+    HTTP layer patches telegram_channel._http / _post itself."""
+    try:
+        import telegram_channel
+    except Exception:
+        return
+
+    class _Blocked:
+        def __getattr__(self, name):
+            def refuse(*a, **k):
+                raise RuntimeError("network disabled in tests")
+            return refuse
+    monkeypatch.setattr(telegram_channel, "_http", _Blocked(), raising=False)

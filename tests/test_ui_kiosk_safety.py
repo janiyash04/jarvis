@@ -62,6 +62,11 @@ class KioskSafetyTests(unittest.TestCase):
         ui._ui_settings = Mock(orb_corner="bottom-right", orb_size=300)
         ui._monitor = None
         ui._release_embedded_if_any = Mock()
+        # 2026-11-07: pin_to_corner() now hands off to the companion orb layout
+        # (set_layout("orb")) instead of the old "_pinned" ring widget, so the
+        # window geometry is set_layout's job. What this test guards is unchanged:
+        # leaving kiosk mode must always bring the taskbar back.
+        ui.set_layout = Mock()
         with (
             patch("ui.win32_embed.show_taskbar") as show_taskbar,
             patch("ui.win32_embed.set_topmost"),
@@ -70,7 +75,7 @@ class KioskSafetyTests(unittest.TestCase):
 
         show_taskbar.assert_called_once_with()
         self.assertFalse(ui._kiosk)
-        self.assertTrue(ui._pinned)
+        ui.set_layout.assert_called_once_with("orb")
         self.assertIn(call("jarvis.setKiosk", False), ui._call_js.call_args_list)
 
 

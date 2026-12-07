@@ -250,9 +250,6 @@ def _summarize_recent() -> int:
     model, storing any that are new. Returns how many were added. No-op without
     a local chat model."""
     try:
-        import router
-        if not router.chat_model_ready():
-            return 0
         import conversation_log
         turns = conversation_log.recent_turns(30)
         if len(turns) < 6:
@@ -264,8 +261,21 @@ def _summarize_recent() -> int:
             "habits). One per line, plain sentences, no markdown. If nothing is "
             "worth keeping, output nothing.\n\n" + transcript
         )
-        from providers.ollama import generate_text
-        raw = generate_text(prompt, timeout=40.0) or ""
+        # 2026-10-25: was Ollama-only -- loading an 8B model while RAM sat at
+        # 93% failed with HTTP 500 and slowed the whole PC. Groq first (free,
+        # ~1s); the local model only when it's already set up AND RAM allows.
+        raw = ""
+        try:
+            import fast_lane
+            raw = fast_lane.complete(prompt, max_tokens=200) or ""
+        except Exception:
+            raw = ""
+        if not raw:
+            import router
+            if not router.chat_model_ready() or _ram_percent() > 85:
+                return 0
+            from providers.ollama import generate_text
+            raw = generate_text(prompt, timeout=40.0) or ""
         import memory
         added = 0
         for line in raw.splitlines():
@@ -278,6 +288,25 @@ def _summarize_recent() -> int:
         return added
     except Exception:
         return 0
+
+
+def _ram_percent() -> float:
+    """Physical memory in use, % (Windows API; psutil isn't installed)."""
+    try:
+        import ctypes
+
+        class _MemStatus(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        stat = _MemStatus()
+        stat.dwLength = ctypes.sizeof(_MemStatus)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
+        return float(stat.dwMemoryLoad)
+    except Exception:
+        return 0.0
 
 
 def _prune_episodes(keep: int = 500) -> None:
@@ -327,8 +356,10 @@ def proactive_suggestion(now=None) -> str:
     now = now or datetime.datetime.now()
     try:
         import workflow_predictor
-        preds = [p for p in workflow_predictor.predictions_for_now(now) if p[1] >= 0.5]
+        preds = [p for p in workflow_predictor.predictions_for_now(now)
+                 if p[1] >= 0.5 and p[0] not in workflow_predictor._spoken_offers]
         if preds:
+            workflow_predictor._spoken_offers.add(preds[0][0])
             what = preds[0][0].strip().rstrip(".")
             return f"Around this time you usually {what}, sir. Shall I?"
     except Exception:

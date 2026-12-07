@@ -41,9 +41,22 @@ def _normalize(text: str) -> str:
     return re.sub(r"[^\w\s]", "", text).strip().lower()
 
 
+# 2026-11-18 (live log): "Why is the dashboard up take it down" matched the
+# show phrase "dashboard up"; "Turn off dashboard jarvis" matched nothing.
+_AWAY = (r"(close|hide|minimi[sz]e|dismiss|turn off|switch off|shut|take (it )?down|put (it )?away|"
+         r"get rid of|remove|kill|collapse|go away)")
+_MINIMIZE_RE = re.compile(
+    rf"\b{_AWAY}\b.{{0,30}}\bdashboard\b"
+    r"|\bdashboard\b.{0,30}\b(down|off|away|closed?|gone|hidden|minimi[sz]ed)\b"
+    r"|\b(dont|do not|no) (need|want) (the |this |that )?dashboard\b"
+)
+
+
 def detect_dashboard_intent(text: str):
     """Return a dashboard intent only for explicit show/minimize language."""
     normalized = _normalize(text)
+    if _MINIMIZE_RE.search(normalized):
+        return DashboardIntent.MINIMIZE
     if any(phrase in normalized for phrase in _MINIMIZE_PHRASES):
         return DashboardIntent.MINIMIZE
     if any(phrase in normalized for phrase in _SHOW_PHRASES):

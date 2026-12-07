@@ -32,7 +32,12 @@ _DEFAULT_APPS = (
     ApplicationRecord("task_manager", "Task Manager", ("task manager",), launch_command=("taskmgr.exe",)),
     ApplicationRecord("chrome", "Google Chrome", ("chrome", "google chrome"), launch_command=("chrome.exe",)),
     ApplicationRecord("edge", "Microsoft Edge", ("edge", "microsoft edge"), launch_command=("msedge.exe",)),
+    # 2026-10-12 (eval): "open Settings" couldn't be resolved at all.
+    ApplicationRecord("settings", "Settings", ("settings", "windows settings", "system settings", "pc settings"),
+                      launch_command=("ms-settings:",), metadata={"path_target": True}),
 )
+
+_URI_RE = re.compile(r"^(ms-settings|ms-[a-z-]+|mailto|https?):", re.IGNORECASE)
 
 
 def _key(value: str) -> str:
@@ -46,6 +51,9 @@ class ApplicationResolver:
         *,
         aliases: Mapping[str, str | tuple[str, ...]] | None = None,
     ) -> None:
+        # Real Start-menu discovery only with the real app list; tests that
+        # pass their own records stay hermetic.
+        self.discover_installed = records is None and os.name == "nt"
         configured = list(records or _DEFAULT_APPS)
         for alias, command in (aliases or {}).items():
             launch = (command,) if isinstance(command, str) else tuple(command)
@@ -94,7 +102,7 @@ class ApplicationResolver:
         if not command:
             return record
         first = command[0]
-        if Path(first).is_absolute():
+        if Path(first).is_absolute() or record.metadata.get("path_target"):
             return record
         discovered = self._discover_executable(first)
         if discovered is None:
@@ -108,6 +116,11 @@ class ApplicationResolver:
     def resolve(self, requested: str) -> ApplicationRecord | None:
         if not requested or not requested.strip():
             return None
+        if _URI_RE.match(requested.strip()):
+            uri = requested.strip()
+            display = "Settings" if uri.lower().startswith("ms-settings:") else uri
+            return ApplicationRecord(f"uri_{abs(hash(uri))}", display, (uri,),
+                                     launch_command=(uri,), metadata={"path_target": True})
         expanded = Path(requested.strip()).expanduser()
         if expanded.exists():
             resolved = expanded.resolve()
@@ -136,6 +149,38 @@ class ApplicationResolver:
                 executable_path=path,
                 launch_command=(path,),
             )
+        # 2026-11-01 (live log): the model passed whole phrases such as
+        # "new tab on chrome right now" -- find a known app NAMED inside it.
+        key = _key(requested)
+        if len(key.split()) > 1:
+            for alias in sorted(self._aliases, key=len, reverse=True):
+                if len(alias) >= 3 and re.search(rf"\b{re.escape(alias)}\b", key):
+                    return self._resolved_record(self._aliases[alias])
+        # 2026-10-30: anything else installed (Start menu + Store apps), then
+        # the website for well-known web apps -- "open chatgpt" used to fail.
+        if self.discover_installed:
+            try:
+                from . import installed_apps
+                hit = installed_apps.find(requested)
+                if hit is not None:
+                    display, target = hit
+                    return ApplicationRecord(
+                        app_id=f"installed_{_key(display).replace(' ', '_')}",
+                        display_name=display, aliases=(requested,),
+                        launch_command=(target,),
+                        metadata={"path_target": True, "source": "start_menu"},
+                    )
+                web = installed_apps.web_fallback(requested)
+                if web is not None:
+                    display, url = web
+                    return ApplicationRecord(
+                        app_id=f"web_{_key(display).replace(' ', '_')}",
+                        display_name=display, aliases=(requested,),
+                        launch_command=(url,),
+                        metadata={"path_target": True, "source": "web", "url": url},
+                    )
+            except Exception:
+                pass
         return None
 
 
@@ -149,6 +194,67 @@ class ApplicationManager:
         self.backend = backend
         self.windows = windows
 
+    # 2026-10-11 (eval-verified): on Windows 11, notepad.exe / calc.exe are
+    # stubs that hand off to the Store app and exit, so the launched PID never
+    # owns a window. Every open was reported "partial", the model retried, and
+    # four Notepads opened. Fall back to a new (or newly focused) window whose
+    # title names the app.
+    def _window_handles(self) -> set[int]:
+        try:
+            return {w.handle for w in self.windows.list_windows()}
+        except Exception:
+            return set()
+
+    @staticmethod
+    def _name_tokens(record: ApplicationRecord, requested: str) -> list[str]:
+        tokens = []
+        for raw in (record.display_name, requested):
+            name = str(raw or "").lower().strip()
+            if name.endswith(".exe"):
+                name = name[:-4]
+            name = name.replace("\\", "/").rsplit("/", 1)[-1]
+            if len(name) >= 3:
+                tokens.append(name)
+        return tokens
+
+    def _title_match(self, window, tokens) -> bool:
+        title = (getattr(window, "title", "") or "").lower()
+        if not title or title.strip() == "jarvis":
+            return False
+        return any(t in title or (len(t) >= 4 and t[:4] in title.split(" - ")[-1]) for t in tokens)
+
+    def _wait_for_window(self, record, requested, pid, before, timeout):
+        deadline = time.monotonic() + max(0.0, timeout)
+        tokens = self._name_tokens(record, requested)
+        poll = getattr(self.windows, "poll_interval", 0.1)
+        started = time.monotonic()
+        while True:
+            if pid:
+                try:
+                    window = self.windows.find_for_process(pid)
+                except Exception:
+                    window = None
+                if window is not None:
+                    return window
+            try:
+                current = list(self.windows.list_windows())
+            except Exception:
+                current = []
+            fresh = [w for w in current if w.handle not in before and self._title_match(w, tokens)]
+            if fresh:
+                return fresh[0]
+            # Store apps that reuse an existing window (Notepad opens a tab).
+            if time.monotonic() - started >= 1.0:
+                try:
+                    active = self.windows.get_active_window()
+                except Exception:
+                    active = None
+                if active is not None and getattr(active, "visible", True) and self._title_match(active, tokens):
+                    return active
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(max(0.01, min(poll, deadline - time.monotonic())))
+
     def open(self, requested: str, *, timeout: float = 5.0) -> DesktopResult:
         action_id = new_action_id()
         started = time.monotonic()
@@ -159,6 +265,7 @@ class ApplicationManager:
                 f"I couldn't resolve the application '{requested}'.",
                 error_code="APP_NOT_FOUND",
             )
+        before = self._window_handles()
         try:
             pid = self.backend.launch(record)
         except Exception as exc:
@@ -169,7 +276,15 @@ class ApplicationManager:
                 error_details=str(exc),
             )
 
-        window = self.windows.wait_for_process_window(pid, timeout=timeout) if pid else None
+        window = self._wait_for_window(record, requested, pid, before, timeout)
+        focused = False
+        if window is not None:
+            # Bring it to the front: an already-running app's window may be
+            # behind everything else, and "open X" means "show me X".
+            try:
+                focused = bool(self.windows.focus_and_verify(window.handle, timeout=1.0).verified)
+            except Exception:
+                focused = False
         launch = ApplicationLaunchResult(
             requested_name=requested,
             resolved_name=record.display_name,
@@ -191,6 +306,7 @@ class ApplicationManager:
             "process_started": launch.process_started,
             "window_detected": launch.window_detected,
             "window_visible": launch.window_visible,
+            "window_in_front": focused,
         }
         duration = (time.monotonic() - started) * 1000
         if window is not None and window.visible:

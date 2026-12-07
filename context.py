@@ -95,9 +95,17 @@ def snapshot(prompt: str = "") -> str:
     except Exception:
         lessons_part = ""
 
+    # 2026-10-08: self-monitoring note if the previous turn went badly.
+    try:
+        import metacog
+
+        self_part = metacog.context_note()
+    except Exception:
+        self_part = ""
+
     header = (
         f"[context: it is currently {now}."
-        f"{due_part}{project_part}{watch_part}{lessons_part}]"
+        f"{due_part}{project_part}{watch_part}{lessons_part}{self_part}]"
     )
     if memory_block:
         return f"{header}\n{memory_block}"

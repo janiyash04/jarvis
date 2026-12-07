@@ -1,0 +1,149 @@
+/* Full dashboard redesign (2026-11-07): same visual language as the
+   companion panel -- calm dark surfaces, rounded cards, real type, no fake data. */
+:root{
+  /* aliases of tokens.css -- define nothing new here */
+  --d2-bg:var(--j-bg); --d2-card:var(--j-surface); --d2-card2:var(--j-surface2); --d2-line:var(--j-line); --d2-line2:var(--j-line2);
+  --d2-text:var(--j-text); --d2-dim:var(--j-dim); --d2-faint:var(--j-faint);
+  --d2-accent:var(--j-accent); --d2-ok:var(--j-ok); --d2-err:var(--j-err); --d2-violet:var(--j-violet);
+  --d2-font:var(--j-font); --d2-display:var(--j-display);
+}
+body[data-mode="dash"]{background:var(--d2-bg) !important}
+body[data-mode="dash"] #grid, body[data-mode="dash"] #vignette, body[data-mode="dash"] #notch{opacity:0 !important}
+body[data-mode="dash"] #root{background:radial-gradient(1200px 600px at 75% -10%,color-mix(in srgb,var(--j-accent) 10%,transparent),transparent 60%),
+  radial-gradient(900px 500px at -10% 110%,color-mix(in srgb,var(--j-violet) 8%,transparent),transparent 60%),var(--d2-bg) !important}
+
+/* header: quieter */
+body[data-mode="dash"] #command-bar{background:transparent !important;border-bottom:1px solid var(--d2-line) !important;
+  font-family:var(--d2-font)}
+body[data-mode="dash"] #workspace-label{opacity:0}
+body[data-mode="dash"] .brand-copy span{display:none}
+
+#view-dash.dash2{font-family:var(--d2-font);color:var(--d2-text);display:none;flex-direction:column;gap:16px;
+  padding:24px 28px 104px;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;inset:64px 0 0 0;position:absolute}
+#view-dash.dash2.active{display:flex}
+#view-dash.dash2 *{box-sizing:border-box}
+
+#d2-hero{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+#d2-orb{width:84px;height:84px;flex:0 0 84px;margin:-6px -4px -6px -8px}
+#d2-greet{flex:1;min-width:240px}
+#d2-greet h1{margin:0;font-family:var(--d2-display);font-weight:600;font-size:var(--t-hero);letter-spacing:-.01em;color:var(--d2-text)}
+#d2-greet p{margin:4px 0 0;color:var(--d2-dim);font-size:var(--t-body)}
+#d2-ask{flex:0 1 560px;display:flex;align-items:center;gap:8px;height:52px;padding:0 8px 0 16px;border-radius:16px;
+  background:var(--d2-card);border:1px solid var(--d2-line2);color:var(--d2-faint)}
+#d2-ask:focus-within{border-color:color-mix(in srgb,var(--j-accent) 55%,transparent);box-shadow:0 0 0 4px color-mix(in srgb,var(--j-accent) 12%,transparent);color:var(--d2-accent)}
+#view-dash.dash2 #cmd{flex:1;min-width:0;background:transparent !important;border:0 !important;outline:0;color:var(--d2-text) !important;
+  font:inherit !important;font-size:var(--t-headline) !important;letter-spacing:normal !important;text-transform:none !important;padding:0 !important}
+#view-dash.dash2 #cmd::placeholder{color:var(--d2-faint)}
+#d2-ask kbd{font:inherit;font-size:var(--t-caption);color:var(--d2-faint);border:1px solid var(--d2-line2);border-radius:6px;padding:2px 6px}
+
+#d2-grid{display:grid;gap:16px;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(0,1fr);
+  grid-template-areas:"convo actions today" "convo news markets" "convo news system";
+  grid-template-rows:auto minmax(150px,1fr) auto;flex:1 1 0;min-height:600px}
+#convo-box{grid-area:convo}#d2-actions{grid-area:actions}#d2-today{grid-area:today}
+#news-box{grid-area:news}#chart-box{grid-area:markets}#context-rail{grid-area:system}
+
+#view-dash.dash2 .d2-card{position:relative;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--d2-card) !important;
+  border:1px solid var(--d2-line) !important;border-radius:20px !important;overflow:hidden;box-shadow:0 1px 0 rgba(255,255,255,.03) inset !important;
+  padding:0 !important;inset:auto !important;width:auto !important;height:auto !important}
+#view-dash.dash2 .d2-card::before,#view-dash.dash2 .d2-card::after{display:none !important}
+#view-dash.dash2 .d2-card > header{display:flex;align-items:center;gap:8px;padding:16px 16px 8px}
+#view-dash.dash2 .d2-card > header b{font-size:var(--t-callout);font-weight:600;letter-spacing:.01em;color:var(--d2-text);
+  font-family:var(--d2-font) !important;text-transform:none !important}
+.d2-sub{font-size:var(--t-footnote);color:var(--d2-faint);margin-left:auto}
+.d2-chip{margin-left:auto;font-size:var(--t-caption);padding:4px 8px;border-radius:var(--r-full);background:rgba(255,255,255,.06);color:var(--d2-dim);
+  font-family:var(--d2-font) !important;letter-spacing:normal !important}
+.d2-body{padding:2px 16px 16px;font-size:var(--t-callout);line-height:1.55;color:var(--d2-dim);white-space:pre-wrap;overflow:auto;flex:1}
+
+/* conversation as bubbles */
+#view-dash.dash2 #log{flex:1;overflow-y:auto;padding:6px 16px 16px;display:flex;flex-direction:column;gap:8px;min-height:0}
+#view-dash.dash2 .msg{font-family:var(--d2-font) !important;font-size:var(--t-body) !important;line-height:1.45 !important;max-width:86%;
+  padding:8px 12px;border-radius:16px;white-space:pre-wrap;letter-spacing:normal !important}
+#view-dash.dash2 .msg.from-ai{align-self:flex-start;background:var(--d2-card2);border:1px solid var(--d2-line);color:var(--d2-text) !important;border-bottom-left-radius:6px}
+#view-dash.dash2 .msg.from-user{align-self:flex-end;background:var(--j-user-bubble);color:var(--j-text) !important;border-bottom-right-radius:6px}
+#view-dash.dash2 #log:empty::before{content:'Ask something above, or say \201CHey Jarvis\201D.';margin:auto;color:var(--d2-faint);font-size:var(--t-callout)}
+
+/* quick actions */
+.d2-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:2px 16px 16px}
+.d2-tile{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:12px 12px 8px;border-radius:14px;border:1px solid var(--d2-line);
+  background:var(--d2-card2);color:var(--d2-dim);font:inherit;font-size:var(--t-footnote);cursor:pointer;text-align:left;transition:border-color var(--m-fast),background var(--m-fast),color var(--m-fast)}
+.d2-tile i{font-style:normal;font-size:var(--t-headline);line-height:1}
+.d2-tile:hover{border-color:color-mix(in srgb,var(--j-accent) 45%,transparent);background:color-mix(in srgb,var(--j-accent) 8%,transparent);color:var(--d2-text)}
+
+/* news */
+#view-dash.dash2 .news-list{flex:1;overflow-y:auto;padding:0 8px 8px}
+#view-dash.dash2 .news-list .news-item, #view-dash.dash2 .news-list > div{padding:8px 8px !important;border-radius:12px;border:0 !important;
+  font-family:var(--d2-font) !important;letter-spacing:normal !important}
+#view-dash.dash2 .news-list > div:hover{background:rgba(255,255,255,.04)}
+#view-dash.dash2 .news-list *{font-family:var(--d2-font) !important;text-transform:none !important;letter-spacing:normal !important}
+
+/* markets */
+#view-dash.dash2 #ticker{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 6px !important;border:0 !important;background:none !important;overflow:visible}
+#view-dash.dash2 #ticker .tick{font-family:var(--d2-font) !important;font-size:var(--t-footnote) !important;padding:4px 8px;border-radius:10px;
+  background:var(--d2-card2);border:1px solid var(--d2-line);gap:6px;display:inline-flex}
+#view-dash.dash2 #ticker .lb{color:var(--d2-faint)}
+#chart-wrap{flex:1;min-height:70px;padding:0 6px 8px;position:relative}
+#view-dash.dash2 #chart{position:absolute;inset:0 6px 8px 6px;width:calc(100% - 12px) !important;height:calc(100% - 8px) !important}
+#view-dash.dash2 #chart{width:100%;height:100%;display:block}
+#view-dash.dash2 #chart-title{font-size:var(--t-callout) !important;letter-spacing:.01em !important;color:var(--d2-text) !important}
+
+/* system */
+.d2-ctx{padding:0 16px 16px;display:flex;flex-direction:column;gap:12px}
+.d2-ctx-project span{font-size:var(--t-caption);color:var(--d2-faint)}
+.d2-ctx-project strong{display:block;font-size:var(--t-headline);font-weight:600;margin-top:2px;text-transform:none}
+.d2-ctx-project p{margin:2px 0 0;font-size:var(--t-footnote);color:var(--d2-dim)}
+.d2-rows{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.d2-rows > div{display:flex;justify-content:space-between;gap:8px;padding:8px 8px;border-radius:12px;background:var(--d2-card2);font-size:var(--t-footnote)}
+.d2-rows span{color:var(--d2-faint)}.d2-rows b{font-weight:600;color:var(--d2-text);text-transform:capitalize}
+
+/* dock: pill bar */
+body[data-mode="dash"] #dock{background:color-mix(in srgb,var(--j-surface) 92%,transparent) !important;border:1px solid var(--d2-line2) !important;border-radius:18px !important;
+  backdrop-filter:blur(12px)}
+body[data-mode="dash"] .dock-btn{font-family:var(--d2-font) !important;letter-spacing:.02em !important;border-radius:12px !important}
+
+@media (max-width:1180px){
+  #d2-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"convo actions" "convo today" "news markets" "news system";grid-template-rows:auto auto auto auto}
+  .d2-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* header chips + small polish */
+body[data-mode="dash"] #system-state, body[data-mode="dash"] #privacy-state{font-family:var(--d2-font) !important;letter-spacing:.02em !important;
+  font-size:var(--t-caption) !important;text-transform:none !important;border-radius:var(--r-full) !important;background:rgba(255,255,255,.04) !important;
+  border:1px solid var(--d2-line2) !important}
+body[data-mode="dash"] #header-clock{font-family:var(--d2-display) !important;letter-spacing:.02em !important;color:var(--d2-text) !important;font-size:var(--t-headline) !important}
+body[data-mode="dash"] .brand-copy strong{font-family:var(--d2-display) !important;letter-spacing:.08em !important}
+#view-dash.dash2 .news-list > div{font-size:var(--t-body) !important;line-height:1.4 !important}
+.d2-rows b{text-transform:lowercase !important}.d2-rows b::first-letter{text-transform:uppercase}
+#view-dash.dash2 .d2-ctx-project strong{text-transform:none !important}
+
+/* orb colour language on the cards: a faint glow line along each card top,
+   and the active card (conversation) glows with the orb's state colour */
+#view-dash.dash2 .d2-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 120px),var(--d2-card) !important}
+#view-dash.dash2 .d2-card::before{display:block !important;content:"" !important;position:absolute;left:18px;right:18px;top:0;height:1px;
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--j-accent) 45%,transparent),color-mix(in srgb,var(--j-violet) 45%,transparent),transparent) !important;opacity:.55;border:0 !important;inset:0 18px auto 18px !important;width:auto !important}
+body[data-mode="dash"] #convo-box{transition:box-shadow var(--m-slow),border-color var(--m-slow)}
+body.d2-listening #view-dash.dash2 #convo-box{border-color:color-mix(in srgb,var(--j-listening) 35%,transparent) !important;box-shadow:0 0 0 1px color-mix(in srgb,var(--j-listening) 15%,transparent),0 0 40px -12px color-mix(in srgb,var(--j-listening) 45%,transparent) !important}
+body.d2-thinking #view-dash.dash2 #convo-box{border-color:color-mix(in srgb,var(--j-violet) 40%,transparent) !important;box-shadow:0 0 40px -12px color-mix(in srgb,var(--j-violet) 50%,transparent) !important}
+body.d2-speaking #view-dash.dash2 #convo-box{border-color:color-mix(in srgb,var(--j-speaking) 35%,transparent) !important;box-shadow:0 0 40px -12px color-mix(in srgb,var(--j-speaking) 45%,transparent) !important}
+#d2-ask{background:linear-gradient(90deg,color-mix(in srgb,var(--j-accent) 6%,transparent),color-mix(in srgb,var(--j-violet) 5%,transparent)),var(--d2-card) !important}
+.d2-tile:hover{box-shadow:0 0 24px -10px color-mix(in srgb,var(--j-accent) 60%,transparent)}
+
+/* markets card: no fake line -- the chart only shows once real data arrives */
+#view-dash.dash2 #chart-box:not(.has-data) #chart-wrap{display:none}
+.d2-note{margin:0;padding:0 16px 16px;color:var(--d2-faint);font-size:var(--t-callout)}
+#view-dash.dash2 #chart-box.has-data .d2-note{display:none}
+
+/* error state glows too (2026-11-08), and the voice chip uses the orb's state colours */
+body.d2-error #view-dash.dash2 #convo-box{border-color:color-mix(in srgb,var(--j-error) 40%,transparent) !important;box-shadow:0 0 40px -12px color-mix(in srgb,var(--j-error) 50%,transparent) !important}
+
+/* 2026-11-08 design pass: one brand mark (the orb), calm sentence-case chrome, no placeholders */
+body[data-mode="dash"] .brand-mark{background:none !important;border:0 !important;box-shadow:none !important;padding:0 !important}
+body[data-mode="dash"] .brand-mark img{width:32px;height:32px;display:block}
+body[data-mode="dash"] .brand-copy strong{letter-spacing:.02em !important;text-transform:none !important;font-weight:600}
+body[data-mode="dash"] #system-state-text{text-transform:lowercase}
+body[data-mode="dash"] #system-state-text::first-letter{text-transform:uppercase}
+body[data-mode="dash"] .dock-label{text-transform:none !important;letter-spacing:.01em !important;font-size:var(--t-footnote) !important}
+#view-dash.dash2 #ticker:empty{display:none}
+#view-dash.dash2 .d2-chip:empty{display:none}
+#view-dash.dash2 .news-list .mt{font-size:var(--t-caption) !important;color:var(--j-faint) !important;text-transform:none !important;letter-spacing:normal !important}
+/* inputs that sit in a field with its own focus glow don't get a second ring */
+#view-dash.dash2 #cmd:focus-visible, #cp-text:focus-visible{box-shadow:none !important}

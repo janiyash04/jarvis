@@ -14,7 +14,8 @@ WshShell.CurrentDirectory = Root
 If FileSystem.FileExists(PackagedExe) Then
     WshShell.Run """" & PackagedExe & """", 0, False
 ElseIf FileSystem.FileExists(Pythonw) Then
-    WshShell.Run """" & Pythonw & """ """ & Root & "\main.py" & """", 0, False
+    ' 2026-11-01: run under the watchdog (restarts Jarvis if it crashes).
+    WshShell.Run """" & Pythonw & """ """ & Root & "\jarvis_watchdog.py" & """", 0, False
 Else
     On Error Resume Next
     Err.Clear

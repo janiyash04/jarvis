@@ -22,9 +22,10 @@ import config
 from vision import Region, ScreenCaptureMode, ScreenCaptureRequest
 from vision.runtime import get_vision_manager
 
-_VISION_MODEL = "gemini-3.1-flash-lite"  # multimodal; same free tier as chat
+_VISION_MODEL = getattr(config, "GEMINI_FAST_MODEL", "gemini-3.1-flash-lite")  # multimodal; same free tier as chat (2026-10-08: follows the fast ladder)
 
-_client = genai.Client(api_key=config.GEMINI_API_KEY)
+import genai_factory
+_client = genai_factory.make_client(45.0)
 
 
 def look_at_screen(

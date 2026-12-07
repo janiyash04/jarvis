@@ -45,8 +45,15 @@ _state = {
 
 
 def _ai(prompt: str, strong: bool = False) -> str:
+    # 2026-11-07: specialists first (free, non-Gemini); Gemini below is the fallback.
+    try:
+        import specialists
+        return specialists.ask("research" if strong else "review", prompt, allow_gemini=False)[0]
+    except Exception:
+        pass
     from google import genai
-    client = genai.Client(api_key=config.GEMINI_API_KEY)
+    import genai_factory
+    client = genai_factory.make_client(120.0)
     model = config.GEMINI_STRONG_MODEL if strong else "gemini-3.1-flash-lite"
     try:
         resp = client.models.generate_content(model=model, contents=prompt)

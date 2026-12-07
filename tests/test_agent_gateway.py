@@ -210,3 +210,67 @@ class ExecutionOutcomeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeclinedConfirmationTests(unittest.TestCase):
+    """2026-10-11 (eval): a refused confirmation must be logged as DENIED."""
+
+    def setUp(self):
+        import sys
+        import types
+        self._saved = sys.modules.get("voice")
+        self.voice = types.SimpleNamespace(confirmation_denials=0)
+        sys.modules["voice"] = self.voice
+
+    def tearDown(self):
+        import sys
+        if self._saved is None:
+            sys.modules.pop("voice", None)
+        else:
+            sys.modules["voice"] = self._saved
+
+    def _compose(self, approve):
+        def compose(**kwargs):
+            if not approve:
+                self.voice.confirmation_denials += 1  # what voice.confirm does on "no"
+                return "Cancelled."
+            return "Sent."
+        return compose
+
+    def test_tool_whose_confirmation_is_declined_is_denied(self):
+        record = _gateway(self._compose(False)).execute(
+            "email.compose", {"to": "a@example.com", "subject": "hi", "body": "hello"}, ExecutionLedger())
+        self.assertEqual(record.state, ActionState.DENIED)
+        self.assertFalse(record.proves_completion)
+
+    def test_approved_confirmation_is_not_denied(self):
+        record = _gateway(self._compose(True)).execute(
+            "email.compose", {"to": "a@example.com", "subject": "hi", "body": "hello"}, ExecutionLedger())
+        self.assertNotEqual(record.state, ActionState.DENIED)
+
+
+class DeclineHoldsForTheRequestTests(unittest.TestCase):
+    def test_second_attempt_after_a_no_is_denied_without_running(self):
+        import sys
+        import types
+        saved = sys.modules.get("voice")
+        voice = types.SimpleNamespace(confirmation_denials=0)
+        sys.modules["voice"] = voice
+        calls = []
+        try:
+            def run(**kwargs):
+                calls.append(kwargs)
+                voice.confirmation_denials += 1
+                return "Cancelled."
+            gw = _gateway(run)
+            ledger = ExecutionLedger()
+            first = gw.execute("system.run_command", {"command": "winver"}, ledger)
+            second = gw.execute("system.run_command", {"command": "systeminfo"}, ledger)
+        finally:
+            if saved is None:
+                sys.modules.pop("voice", None)
+            else:
+                sys.modules["voice"] = saved
+        self.assertEqual(first.state, ActionState.DENIED)
+        self.assertEqual(second.state, ActionState.DENIED)
+        self.assertEqual(len(calls), 1)

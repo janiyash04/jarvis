@@ -185,6 +185,9 @@ def route_intent(
     url_match = re.fullmatch(r"(?:open|go to|visit)\s+(.+)", normalized)
     if url_match:
         target = url_match.group(1).strip()
+        # "open x.com on chrome" -- the browser named is where, not part of the address
+        target = re.sub(r"\s+(?:on|in|with|using)\s+(?:the\s+)?(?:google\s+)?(?:chrome|edge|firefox|brave|browser|web)$",
+                        "", target)
         url = _normalize_url(target)
         if url is not None:
             intent = RoutedIntent(IntentKind.URL_OPEN, original, 0.98, {"url": url})
@@ -193,7 +196,15 @@ def route_intent(
     app_match = re.fullmatch(r"(?:open|launch|start)\s+(.+)", normalized)
     if app_match:
         app_name = app_match.group(1).strip()
-        if app_name not in {"it", "that", "something", "an app", "the", "a", "an", "my"}:
+        # 2026-11-14 (live log): "open something so that the pc doesnt sleep"
+        # went straight to app.open. A description of a goal isn't an app
+        # name -- let the brain pick the right tool.
+        words = app_name.split()
+        descriptive = {"so", "that", "which", "something", "anything", "thing", "things", "doesnt", "doesn't",
+                       "dont", "don't", "can", "could", "help", "helps", "way", "keep", "keeps", "stop", "stops",
+                       "make", "makes", "for", "to", "if", "when", "because", "what", "how"}
+        if len(words) <= 4 and not (set(words) & descriptive) and \
+                app_name not in {"it", "that", "something", "an app", "the", "a", "an", "my"}:
             intent = RoutedIntent(
                 IntentKind.APP_OPEN,
                 original,

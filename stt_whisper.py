@@ -50,6 +50,28 @@ def available() -> bool:
         return False
 
 
+def _wav_to_float32_16k(wav_bytes: bytes):
+    """Decode WAV bytes to the float32 16 kHz mono array faster-whisper takes.
+    2026-11-01: passing a FILE made faster-whisper decode it with PyAV, and
+    PyAV 19 dropped the 'metadata_errors' argument it passes -- every local
+    transcription failed. Decoding here skips PyAV entirely."""
+    import io
+    import wave
+    import numpy as np
+    with wave.open(io.BytesIO(wav_bytes), "rb") as w:
+        rate, channels, width = w.getframerate(), w.getnchannels(), w.getsampwidth()
+        raw = w.readframes(w.getnframes())
+    if width != 2:
+        raise ValueError(f"unsupported sample width {width}")
+    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        audio = audio.reshape(-1, channels).mean(axis=1)
+    if rate != 16000 and audio.size:
+        n = int(round(audio.size * 16000 / rate))
+        audio = np.interp(np.linspace(0, audio.size - 1, n), np.arange(audio.size), audio).astype(np.float32)
+    return audio
+
+
 def transcribe_wav_bytes(wav_bytes: bytes):
     """Transcribes WAV audio bytes locally. Returns lowercased text, or None on
     any failure so the caller can fall back to the cloud recognizer."""
@@ -57,16 +79,9 @@ def transcribe_wav_bytes(wav_bytes: bytes):
     if model is None or not wav_bytes:
         return None
     try:
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-            f.write(wav_bytes)
-            path = f.name
-        segments, _info = model.transcribe(path, beam_size=1, vad_filter=True)
+        audio = _wav_to_float32_16k(wav_bytes)
+        segments, _info = model.transcribe(audio, beam_size=1, vad_filter=True)
         text = " ".join(seg.text for seg in segments).strip()
-        import os
-        try:
-            os.unlink(path)
-        except Exception:
-            pass
         return text.lower() or None
     except Exception as exc:
         print(f"[stt_whisper] transcription failed ({exc}).")

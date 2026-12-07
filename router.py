@@ -56,6 +56,18 @@ _BRIEF_RE = re.compile(
 )
 
 
+# 2026-11-14 (live log): "ask claude code to make jarvis's morning briefing
+# shorter" matched the briefing pattern and got the briefing read back. A
+# request to CHANGE, delegate or schedule something that merely mentions the
+# briefing / time / system isn't asking for it -- those go to the model.
+_NOT_A_QUESTION_RE = re.compile(
+    r"\b(claude|code|make|change|edit|fix|improve|shorten|shorter|longer|rewrite|add|remove|delete|update|"
+    r"set ?up|turn (on|off)|disable|enable|schedule|every (day|morning|night)|remind|tell (claude|codex)|ask)\b"
+)
+# "what time is it in Tokyo" is not the local clock.
+_ELSEWHERE_RE = re.compile(r"\b(in|at) (?!the moment\b|this moment\b)[a-z]")
+
+
 def try_local(prompt: str):
     """Returns a fully-formed answer string if `prompt` is a trivial intent
     that can be answered locally with no API call, or None to let the normal
@@ -63,9 +75,15 @@ def try_local(prompt: str):
     if not prompt:
         return None
     p = prompt.lower().strip()
+    # 2026-10-11 (eval): "what time is it, and what's on my calendar
+    # tomorrow?" got only the time. Compound asks go to the model.
+    if len(p.split()) > 6 and re.search(r"\band\b|,|;|\balso\b", p):
+        return None
 
+    if _NOT_A_QUESTION_RE.search(p):
+        return None
     if _TIME_RE.search(p):
-        return _time_answer()
+        return None if _ELSEWHERE_RE.search(p.split("time", 1)[-1]) else _time_answer()
     if _DATE_RE.search(p):
         return _date_answer()
     if _SYS_RE.search(p):
@@ -178,9 +196,9 @@ def chat_model_ready() -> bool:
         model = getattr(config, "OLLAMA_MODEL", "llama3.2")
         with urllib.request.urlopen(f"{url}/api/tags", timeout=1.5) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        base = model.split(":")[0]
         names = [m.get("name", "") for m in data.get("models", [])]
-        return any(n == model or n.split(":")[0] == base for n in names)
+        # 2026-10-08: any pulled chat model will do (providers.ollama picks it).
+        return any(n and "embed" not in n.lower() for n in names)
     except Exception:
         return False
 
@@ -215,6 +233,38 @@ def suits_local_model(prompt: str, is_hard: bool = False) -> bool:
     return False
 
 
+# 2026-10-23 (latency): Groq answers in ~0.8 s vs ~1.5-10 s on Gemini, so
+# self-contained questions go there too -- general knowledge, explanations,
+# definitions, math, advice. Never anything that needs a tool, the user's own
+# data, or live information (those keep the tool-using path).
+_LIVE_RE = re.compile(
+    r"\b(today|tonight|tomorrow|yesterday|this (week|weekend|month|year)|right now|now|currently|"
+    r"current|latest|recent|newest|score|won|winner|price|cost|news|update|20[2-9]\d)\b")
+_QUESTION_RE = re.compile(
+    r"^(what|who|whom|whose|when|where|why|how|which|explain|define|describe|summari[sz]e|"
+    r"is|are|was|were|can|could|should|would|will|does|do|did|tell me|give me|teach me|help me understand|"
+    r"compare|calculate|solve|convert|translate|write a (poem|haiku|joke|short)|suggest|recommend)\b")
+
+
+def suits_fast_lane(prompt: str) -> bool:
+    p = (prompt or "").lower().strip()
+    if not p or len(p.split()) > 40 or needs_tools(p) or _LIVE_RE.search(p):
+        return False
+    if _TIME_RE.search(p) or _DATE_RE.search(p) or re.search(r"\b(time|date|day|weather|remind)\b", p):
+        return False
+    try:
+        import gemini_client
+        if gemini_client._is_screen_task(p) or gemini_client._CODING_RE.search(p):
+            return False
+    except Exception:
+        pass
+    if _CHITCHAT_RE.search(p) or _LANGUAGE_RE.search(p):
+        return True
+    if re.search(r"\b(my|mine|i|i'm|me)\b", p):
+        return False  # personal questions need memory/context
+    return bool(_QUESTION_RE.search(p))
+
+
 def _recent_context(limit: int = 4) -> str:
     """A few recent turns so the local model can follow "make it shorter" and
     similar references -- generate_text() is otherwise stateless."""
@@ -232,12 +282,36 @@ def _recent_context(limit: int = 4) -> str:
 def try_local_model(prompt: str, is_hard: bool = False):
     """Returns a local-model answer for an easy, tool-free turn, or None to let
     the Gemini pipeline handle it. Never raises."""
-    if not prompt or not suits_local_model(prompt, is_hard):
+    if not prompt:
+        return None
+    # 2026-10-12: Groq fast lane first (about 1 s); the local model only if
+    # Groq is off or busy and the local model is viable.
+    if suits_fast_lane(prompt):
+        try:
+            import fast_lane
+            quick = fast_lane.answer(prompt)
+            if quick:
+                print(f"[router] Fast lane ({fast_lane.model()}) answered.")
+                return quick
+        except Exception:
+            pass
+    if not suits_local_model(prompt, is_hard):
         return None
     if not _ollama_ready():
         return None
     try:
-        from providers.ollama import generate_text
-        return generate_text(_recent_context() + "User: " + prompt)
+        import escalate
+        if not escalate.local_model_viable():
+            return None
     except Exception:
-        return None  # any local failure -> fall through to Gemini
+        escalate = None
+    import time as _time
+    started = _time.time()
+    try:
+        from providers.ollama import generate_text
+        reply = generate_text(_recent_context() + "User: " + prompt)
+    except Exception:
+        reply = None  # any local failure -> fall through to Gemini
+    if escalate is not None:
+        escalate._record(bool(reply), _time.time() - started)
+    return reply

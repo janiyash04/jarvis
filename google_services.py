@@ -57,9 +57,23 @@ def _get_credentials():
             _creds = None
 
     if not _creds or not _creds.valid:
+        refreshed = False
         if _creds and _creds.expired and _creds.refresh_token:
-            _creds.refresh(Request())
-        else:
+            try:
+                _creds.refresh(Request())
+                refreshed = True
+            except Exception as exc:
+                # 2026-10-23 (system check): "invalid_grant: Token has been
+                # expired or revoked" broke every Gmail/Calendar call. Google
+                # expires sign-ins for apps left in "Testing" mode after 7
+                # days. Keep the old token aside and sign in again.
+                print(f"[google] Saved sign-in no longer works ({exc}); opening Google sign-in again.")
+                try:
+                    os.replace(TOKEN_FILE, TOKEN_FILE.replace(".json", ".expired.json"))
+                except OSError:
+                    pass
+                _creds = None
+        if not refreshed:
             if not os.path.exists(CREDENTIALS_FILE):
                 raise RuntimeError(
                     "credentials.json not found in the jarvis folder. See the "
@@ -82,7 +96,7 @@ def get_calendar_events(max_results: int = 5) -> str:
     """Returns your next few upcoming Google Calendar events, and refreshes
     the dashboard panel with them."""
     try:
-        service = build("calendar", "v3", credentials=_get_credentials())
+        service = build("calendar", "v3", credentials=_get_credentials(), cache_discovery=False)
         now = datetime.datetime.utcnow().isoformat() + "Z"
         result = (
             service.events()
@@ -107,7 +121,7 @@ def get_calendar_events(max_results: int = 5) -> str:
 
 
 def _find_upcoming_event(query: str):
-    service = build("calendar", "v3", credentials=_get_credentials())
+    service = build("calendar", "v3", credentials=_get_credentials(), cache_discovery=False)
     now = datetime.datetime.utcnow().isoformat() + "Z"
     result = (
         service.events()
@@ -136,7 +150,7 @@ def create_calendar_event(summary: str, start_iso: str, end_iso: str, descriptio
     if not voice.confirm(f"I want to create a calendar event called '{summary}', from {start_iso} to {end_iso}."):
         return "Event creation was not confirmed, so I skipped it."
     try:
-        service = build("calendar", "v3", credentials=_get_credentials())
+        service = build("calendar", "v3", credentials=_get_credentials(), cache_discovery=False)
         event = {
             "summary": summary,
             "description": description,
@@ -184,7 +198,7 @@ def edit_calendar_event(query: str, new_summary: str = "", new_start_iso: str = 
         if new_end_iso:
             event["end"] = {"dateTime": new_end_iso}
 
-        service = build("calendar", "v3", credentials=_get_credentials())
+        service = build("calendar", "v3", credentials=_get_credentials(), cache_discovery=False)
         updated = service.events().update(
             calendarId="primary", eventId=event["id"], body=event
         ).execute()
@@ -209,7 +223,7 @@ def delete_calendar_event(query: str) -> str:
         if not voice.confirm(f"I found the event '{event.get('summary')}'. I want to delete it."):
             return "Deletion was not confirmed, so I skipped it."
 
-        service = build("calendar", "v3", credentials=_get_credentials())
+        service = build("calendar", "v3", credentials=_get_credentials(), cache_discovery=False)
         service.events().delete(calendarId="primary", eventId=event["id"]).execute()
         dashboard_bridge.push_panel("Calendar", f"Deleted: {event.get('summary')}")
         return f"Deleted the event '{event.get('summary')}'."
@@ -225,7 +239,7 @@ def get_recent_emails(max_results: int = 5) -> str:
     """Returns your most recent unread Gmail messages (subject + sender), and
     refreshes the dashboard panel with them."""
     try:
-        service = build("gmail", "v1", credentials=_get_credentials())
+        service = build("gmail", "v1", credentials=_get_credentials(), cache_discovery=False)
         result = (
             service.users()
             .messages()
@@ -265,7 +279,7 @@ def search_emails(query: str, max_results: int = 5) -> str:
         max_results: Maximum number of matching messages to return.
     """
     try:
-        service = build("gmail", "v1", credentials=_get_credentials())
+        service = build("gmail", "v1", credentials=_get_credentials(), cache_discovery=False)
         result = (
             service.users()
             .messages()
@@ -314,7 +328,7 @@ def compose_email(to: str, subject: str, body: str) -> str:
         return "Email was not confirmed, so I didn't create a draft or send anything."
 
     try:
-        service = build("gmail", "v1", credentials=_get_credentials())
+        service = build("gmail", "v1", credentials=_get_credentials(), cache_discovery=False)
 
         message = EmailMessage()
         message.set_content(body)
@@ -344,7 +358,7 @@ def delete_email(query: str) -> str:
             "timo" (matches subject/sender/body like the Gmail search bar).
     """
     try:
-        service = build("gmail", "v1", credentials=_get_credentials())
+        service = build("gmail", "v1", credentials=_get_credentials(), cache_discovery=False)
         result = (
             service.users()
             .messages()

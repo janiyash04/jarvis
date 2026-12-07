@@ -39,6 +39,7 @@ from pathlib import Path
 import webview
 
 import win32_embed
+import ui_companion
 from core import InvalidStateTransition, StateManager, UIMode, VoiceState
 from embed_manager import EmbedManager
 from performance.decorators import tracked
@@ -117,6 +118,17 @@ class _JsApi:
             threading.Thread(target=self._kiosk_handler, daemon=True).start()
         return None
 
+    def set_ui_handler(self, handler) -> None:
+        self._ui_handler = handler
+
+    def on_ui(self, action, value=None):
+        """Companion UI events: open_panel, collapse, open_dashboard, pin,
+        hover, typing, talk, open_url."""
+        handler = getattr(self, "_ui_handler", None)
+        if handler is not None:
+            threading.Thread(target=handler, args=(str(action or ""), value), daemon=True).start()
+        return None
+
 
 class JarvisUI:
     def __init__(self, state_manager: StateManager | None = None):
@@ -167,18 +179,44 @@ class JarvisUI:
         self._embed_w = self.work_w - 2 * margin
         self._embed_h = self.work_h - 96 - 120  # leaves room for the dock
 
+        # 2026-11-07 companion UI: Jarvis starts as a small orb in the corner
+        # (not a full-screen window). It grows into a caption pill while you
+        # talk, a chat panel when clicked, and the full dashboard on request.
+        self._work = (self.work_x, self.work_y, self.work_w, self.work_h)
+        self._cprefs = ui_companion.load_prefs()
+        saved = self._cprefs.get("orb_xy")
+        self._orb_xy = ui_companion.clamp_orb(saved, self._work) if saved else ui_companion.default_orb_xy(self._work)
+        self._layout = "orb"
+        self._panel_pinned = bool(self._cprefs.get("panel_pinned", False))
+        self._hovering = False
+        self._typing = False
+        self._collapse_timer = None
+        self._dnd_hidden = False
+        self._full_by_user = False
+        self._layout_lock = threading.RLock()
+        self._talk_handler = None
+        ox, oy, ow, oh = ui_companion.geometry("orb", self._orb_xy, self._work)
+
         self._api = _JsApi()
         self._window = webview.create_window(
             WINDOW_TITLE,
             url=str(SHELL_HTML),
             js_api=self._api,
-            width=self.work_w, height=self.work_h, x=self.work_x, y=self.work_y,
+            width=ow, height=oh, x=ox, y=oy,
             frameless=True, easy_drag=False, on_top=True,
-            hidden=False, minimized=True, background_color="#050a14",
+            hidden=False, minimized=False, background_color="#0b0f17",
+            min_size=(48, 48),  # pywebview's default (200, 100) made the orb window too big
         )
 
         self._ready = threading.Event()
         self._window.events.loaded += self._handle_loaded
+        # 2026-11-14 (live log): after WebView2 died, every background JS call
+        # dumped an ObjectDisposedException traceback. Once closed, stop calling.
+        self._closed = False
+        try:
+            self._window.events.closed += lambda *a: setattr(self, "_closed", True)
+        except Exception:
+            pass
 
         self._hwnd = None
         self._stage_mode = "idle"          # 'idle' | 'embed'
@@ -188,12 +226,13 @@ class JarvisUI:
         self._hide_timer = None
         self._pinned = False               # pinned-to-corner mini-widget mode
         self._kiosk = False                # true-fullscreen, taskbar-hidden mode
-        self._user_minimized = True        # voice-first startup begins minimized on the taskbar
+        self._user_minimized = False       # 2026-11-07: startup is the corner orb, not a minimized window
         self._browser_lock = threading.RLock()
         self._browser_state = {"url": "", "title": "", "status": "closed"}
         self._api.set_browser_handler(self._on_browser_event)
         self._api.set_widget_handler(self._on_widget_event)
         self._api.set_kiosk_handler(self.exit_kiosk)
+        self._api.set_ui_handler(self._on_ui)
         self._widgets = WidgetManager()
         self._panels = PanelDataProvider(
             state_manager=self._state_manager,
@@ -216,8 +255,185 @@ class JarvisUI:
     def _handle_loaded(self):
         self._ready.set()
         self._get_hwnd()  # warm the cache once the window actually exists
+        try:  # 2026-11-07: orb icon + "Jarvis" on the taskbar, pin relaunches Jarvis
+            import app_identity
+            app_identity.brand_window(self._hwnd)
+        except Exception as exc:
+            print(f"[app] branding failed: {exc}")
         self.apply_ui_settings(self._ui_settings)
         self.set_suspended(True)
+        self._call_js("jarvis.setCompanionPinned", self._panel_pinned)
+        self._call_js("jarvis.setSounds", bool(self._cprefs.get("sounds", True)))
+        try:
+            import re as _re
+            about = (Path(__file__).with_name("profile") / "about_me.md").read_text(encoding="utf-8")
+            match = _re.search(r"[Mm]y name is (\w+)", about)
+            if match:
+                self._call_js("jarvis.setUserName", match.group(1))
+        except Exception:
+            pass
+        self.set_layout("orb")
+        threading.Thread(target=self._watch_fullscreen, name="ui-dnd", daemon=True).start()
+
+    # ── companion layouts (2026-11-07) ────────────────────────────────────
+    # orb   -> idle: a small orb in the corner, always available, never in the way
+    # pill  -> during a voice turn: orb + live caption, never takes focus
+    # panel -> clicked, or Jarvis has a card to show: chat, cards, typing
+    # full  -> the big dashboard: on request, or for maps / web / camera
+
+    @property
+    def layout(self) -> str:
+        return self._layout
+
+    def set_tray(self, tray) -> None:
+        self._tray = tray
+
+    def talk(self) -> None:
+        """Start a voice turn (tray menu / taskbar)."""
+        if self._talk_handler:
+            self._talk_handler()
+
+    def set_talk_handler(self, fn) -> None:
+        self._talk_handler = fn
+
+    def _remember_orb_position(self) -> None:
+        """The orb can be dragged; keep wherever the user put it."""
+        if self._layout != "orb":
+            return
+        rect = ui_companion.window_rect(self._get_hwnd())
+        if rect and getattr(self, "_orb_placed", False):
+            xy = ui_companion.clamp_orb((rect[0], rect[1]), self._work, rect[2] - rect[0])
+            if xy != tuple(self._orb_xy):
+                self._orb_xy = xy
+                self._cprefs["orb_xy"] = list(xy)
+                ui_companion.save_prefs(self._cprefs)
+
+    def set_layout(self, layout: str, *, activate: bool = False) -> None:
+        if layout not in ("orb", "pill", "panel", "full") or getattr(self, "_closed", False):
+            return
+        with self._layout_lock:
+            self._ready.wait(timeout=15)
+            self._remember_orb_position()
+            self._cancel_collapse()
+            previous, self._layout = self._layout, layout
+            hwnd = self._get_hwnd()
+            scale = ui_companion.dpi_scale(hwnd)
+            self._work = ui_companion.work_area_for(hwnd, self._work)  # physical pixels
+            if not self._cprefs.get("orb_xy") and previous == "orb" and not getattr(self, "_orb_placed", False):
+                self._orb_xy = ui_companion.default_orb_xy(self._work, scale)
+            self._orb_placed = True
+            x, y, w, h = ui_companion.geometry(layout, self._orb_xy, self._work, scale)
+            if layout != "full":
+                self._pinned = False
+                self._kiosk = False
+            self._call_js("jarvis.setLayout", layout)
+            if hwnd:
+                ui_companion.make_tiny_capable(hwnd)
+                ui_companion.shape(hwnd, layout, w, h)
+                if not (self._dnd_hidden and layout in ("orb", "pill")):
+                    try:  # pywebview's own resize/move run on the window's thread
+                        self._window.resize(max(1, round(w / scale)), max(1, round(h / scale)))
+                        self._window.move(round(x / scale), round(y / scale))
+                    except Exception as e:
+                        print(f"[ui] pywebview resize failed: {e}")
+                    ui_companion.place(hwnd, x, y, w, h, topmost=True, activate=activate)
+                    # pywebview's resize lands asynchronously on the UI thread and
+                    # can drop the window region -- re-apply the shape after it.
+                    threading.Timer(0.35, ui_companion.shape, args=(hwnd, layout, w, h)).start()
+                    got = ui_companion.window_rect(hwnd)
+                    if got and (got[2] - got[0], got[3] - got[1]) != (w, h):
+                        print(f"[ui] {layout}: asked {w}x{h} at {x},{y}, got {got} (scale {scale})")
+            else:
+                try:
+                    self._window.resize(w, h)
+                    self._window.move(x, y)
+                except Exception as e:
+                    print(f"[ui] Couldn't resize for the {layout} layout: {e}")
+            self.set_suspended(layout != "full")
+            if layout == "panel":
+                self._call_js("jarvis.focusInput") if activate else None
+                self._schedule_collapse(45)
+            mode = {"orb": UIMode.ORB, "pill": UIMode.ORB, "panel": UIMode.ORB, "full": UIMode.FULL_DASHBOARD}[layout]
+            if previous != layout:
+                self._record_ui_mode(mode, f"companion_{layout}")
+
+    def _cancel_collapse(self) -> None:
+        if self._collapse_timer:
+            self._collapse_timer.cancel()
+            self._collapse_timer = None
+
+    def _schedule_collapse(self, seconds: float) -> None:
+        """Back to the orb after `seconds` -- unless the panel is pinned, the
+        mouse is over it, the user is typing, or an app/widget is open."""
+        self._cancel_collapse()
+
+        def collapse():
+            self._collapse_timer = None
+            if self._layout == "panel" and (self._panel_pinned or self._hovering or self._typing):
+                self._schedule_collapse(20)
+                return
+            if self._layout == "full" and (self._full_by_user or self._stage_mode == "embed"):
+                return
+            if self._state_manager is not None:
+                try:
+                    if self._state_manager.snapshot().voice_state in (VoiceState.SPEAKING, VoiceState.THINKING):
+                        self._schedule_collapse(5)
+                        return
+                except Exception:
+                    pass
+            self.set_layout("orb")
+
+        self._collapse_timer = threading.Timer(seconds, collapse)
+        self._collapse_timer.daemon = True
+        self._collapse_timer.start()
+
+    def _on_ui(self, action: str, value) -> None:
+        truthy = str(value).lower() in ("true", "1", "yes")
+        if action == "open_panel":
+            self.set_layout("panel", activate=True)
+        elif action == "collapse":
+            self._full_by_user = False
+            self.set_layout("orb")
+        elif action == "open_dashboard":
+            self._full_by_user = True
+            self.show_dashboard_view()
+        elif action == "pin":
+            self._panel_pinned = truthy
+            self._cprefs["panel_pinned"] = truthy
+            ui_companion.save_prefs(self._cprefs)
+        elif action == "hover":
+            self._hovering = truthy
+        elif action == "typing":
+            self._typing = truthy
+        elif action == "talk":
+            handler = self._talk_handler
+            if handler is not None:
+                handler()
+        elif action == "debug":
+            print(f"[ui] companion: {value}")
+        elif action == "open_url" and str(value).startswith(("http://", "https://")):
+            import webbrowser
+            webbrowser.open(str(value))
+
+    def _watch_fullscreen(self) -> None:
+        """Do-not-disturb: hide the orb/pill while a game, full-screen video
+        or presentation is in front; bring it back afterwards."""
+        import time as _time
+        while True:
+            _time.sleep(1.5)
+            try:
+                hwnd = self._get_hwnd()
+                busy = ui_companion.foreground_is_fullscreen(hwnd)
+                if busy and not self._dnd_hidden and self._layout in ("orb", "pill"):
+                    self._dnd_hidden = True
+                    ui_companion.hide(hwnd)
+                    print(f"[ui] do-not-disturb on (full-screen: {getattr(ui_companion.foreground_is_fullscreen, 'last', '?')})")
+                elif not busy and self._dnd_hidden:
+                    self._dnd_hidden = False
+                    if self._layout in ("orb", "pill"):
+                        self.set_layout(self._layout)
+            except Exception:
+                pass
 
     def _on_browser_event(self, url: str, status: str) -> None:
         with self._browser_lock:
@@ -252,8 +468,10 @@ class JarvisUI:
         """Runs jarvis.<func>(...) in the page. Safe from any thread; waits
         for the page's loaded event first so early calls (e.g. the startup
         greeting racing the WebView2 load) are delayed instead of lost."""
-        if not self._ready.wait(timeout=15):
+        if not self._ready.wait(timeout=45):  # 2026-12-03: slow startups dropped the first news push
             print(f"[ui] Page never finished loading -- dropped JS call {func_name}.")
+            return
+        if getattr(self, "_closed", False):
             return
         call = func_name + "(" + ", ".join(json.dumps(a) for a in args) + ")"
         try:
@@ -287,6 +505,8 @@ class JarvisUI:
     @tracked(MetricName.UI, operation="dashboard_restore")
     def show(self):
         self._user_minimized = False  # an explicit show cancels a "get out of the way"
+        if self._layout != "full":
+            self.set_layout("full", activate=True)
         # 2026-07-15 bug fix: show() while pinned as the corner orb used to
         # record FULL_DASHBOARD in the state manager while the window was
         # still orb-sized (64px). Restore the real full-screen geometry first.
@@ -334,6 +554,10 @@ class JarvisUI:
             self._kiosk = False
             win32_embed.show_taskbar()
             self._call_js("jarvis.setKiosk", False)
+        # 2026-11-07: the corner orb IS the companion orb now.
+        self._release_embedded_if_any()
+        self.set_layout("orb")
+        return
         self._pinned = True
         self._user_minimized = False
         self._cancel_hide()
@@ -418,7 +642,13 @@ class JarvisUI:
 
     @tracked(MetricName.UI, operation="dashboard_minimize")
     def minimize_dashboard(self):
-        """Minimize to the Windows taskbar without stopping the voice runtime."""
+        """2026-11-07: "get out of the way" collapses to the corner orb."""
+        self._kiosk = False
+        win32_embed.show_taskbar()
+        self._call_js("jarvis.setKiosk", False)
+        self._full_by_user = False
+        self.set_layout("orb")
+        return
         self._user_minimized = True
         self._kiosk = False
         self._cancel_hide()
@@ -443,8 +673,10 @@ class JarvisUI:
             self._record_ui_mode(UIMode.MINIMIZED, "dashboard_minimized")
 
     def is_minimized(self) -> bool:
-        """Return the logical minimized state used by background subsystems."""
-        return self._user_minimized
+        """Out of the way: minimized, or just the corner orb / voice pill.
+        2026-11-18: 'close the dashboard' collapsed to the orb but this still
+        said 'shown', so every attempt reported 'couldn't confirm'."""
+        return self._user_minimized or self._layout in ("orb", "pill")
 
     def capture_ui_state(self) -> str:
         """Snapshot the logical layout before vision temporarily excludes it."""
@@ -459,25 +691,33 @@ class JarvisUI:
         return UIMode.FULL_DASHBOARD.value
 
     def exclude_for_capture(self) -> bool:
-        """Hide the dashboard synchronously enough for the capture redraw token."""
-        if self.capture_ui_state() in {UIMode.MINIMIZED.value, UIMode.HIDDEN.value}:
+        """Hide the window while computer-use takes a screenshot.
+        2026-11-18 (live log): after screen control ran from Telegram, the full
+        dashboard popped up over ChatGPT. Restores weren't paired with hides:
+        a second restore fell through to show(), i.e. the full dashboard.
+        Now only a hide this method did is undone, back to the exact layout."""
+        if getattr(self, "_capture_hidden", False):
             return True
-        return bool(self.hide())
+        if self.capture_ui_state() in {UIMode.MINIMIZED.value, UIMode.HIDDEN.value} and self._layout != "full":
+            return True
+        previous = self._layout
+        ok = bool(self.hide())
+        if ok:
+            self._capture_hidden = True
+            self._layout_before_hide = previous
+            self._kiosk_before_hide = self._kiosk
+        return ok
 
     def restore_after_capture(self, mode: str) -> None:
-        """Restore only a mode that vision itself temporarily hid."""
-        if mode in {UIMode.MINIMIZED.value, UIMode.HIDDEN.value}:
+        """Undo exclude_for_capture's hide -- and nothing else."""
+        if not getattr(self, "_capture_hidden", False):
             return
-        # 2026-07-15 self-review fix: show() now auto-unpins the orb, so
-        # restoring an ORB capture via show() would blow it up to fullscreen.
-        # Re-pin instead of showing for that mode.
-        if mode == UIMode.ORB.value:
-            self.pin_to_corner()
-            return
-        self.show()
-        if mode == UIMode.WIDGETS.value:
-            self._record_ui_mode(UIMode.WIDGETS, "capture_ui_restored")
-        elif mode == UIMode.KIOSK.value and not self._kiosk:
+        self._capture_hidden = False
+        previous = getattr(self, "_layout_before_hide", None) or "orb"
+        self._layout_before_hide = None
+        self.set_suspended(False)
+        self.set_layout(previous)
+        if previous == "full" and getattr(self, "_kiosk_before_hide", False) and not self._kiosk:
             self.enter_kiosk()
 
     def to_background(self):
@@ -485,12 +725,19 @@ class JarvisUI:
         Jarvis stays visible but drops to the BOTTOM of the window stack --
         desktop-wallpaper style. Your other windows cover it while you work;
         an empty desktop shows Jarvis. show() brings it back to the front."""
-        if self._pinned:
-            return  # a pinned corner widget stays on top; it never sinks
+        # 2026-11-07: "idle" now means the corner orb. A pinned chat panel
+        # stays; an embedded app keeps the dashboard.
+        if self._layout == "panel" and self._panel_pinned:
+            return
         if self._kiosk:
             self.exit_kiosk()
+        if self._stage_mode != "embed":
+            self._full_by_user = False
+            self._release_embedded_if_any()
+            self.set_layout("orb")
+            return
         if self._user_minimized:
-            return  # user told Jarvis to get out of the way -- don't pop it back up on the idle timer
+            return
         self._release_embedded_if_any()
         self._cancel_hide()
         # Wait for the page so the very first call at startup (racing
@@ -538,6 +785,15 @@ class JarvisUI:
 
     def set_state(self, state: str, status_text: str = ""):
         self._call_js("jarvis.setState", state)
+        try:  # 2026-11-07: taskbar + tray orb follow the state
+            import app_identity
+            app_identity.show_state(self._get_hwnd(), state.lower(), getattr(self, "_tray", None))
+        except Exception:
+            pass
+        if self._layout == "orb" and state.lower() in ("listening", "thinking", "speaking"):
+            self.set_layout("pill")
+        elif state.lower() in ("thinking", "speaking"):
+            self._cancel_collapse()
         if self._state_manager is not None:
             voice_states = {
                 "listening": VoiceState.LISTENING,
@@ -574,13 +830,15 @@ class JarvisUI:
     def wake_shell(self):
         """Ambient clock -> core ring when a session starts, without forcing
         a minimized window back up."""
-        if not self._user_minimized:
+        if self._layout == "orb":
+            self.set_layout("pill")
+        elif self._layout == "full":
             self._call_js("jarvis.wake")
 
     def _smart_dash(self):
         """User-driven visual content: switch to dashboard mode and surface."""
-        if self._user_minimized or self._pinned:
-            return  # never override an explicit minimize or the corner orb
+        # 2026-11-07: maps, websites, camera and widgets need room -> the full
+        # dashboard (text cards go to the chat panel instead: set_info_stage).
         self._stage_mode = "dashboard"
         self.show()
         self._call_js("jarvis.setMode", "dash")
@@ -606,8 +864,14 @@ class JarvisUI:
         self.set_info_stage(title, "LIVE", text)
 
     def set_info_stage(self, title: str, tag: str, text: str):
-        self._smart_dash()
+        if self._layout == "full":
+            self._call_js("jarvis.setInfo", title, tag, text)
+            return
+        # Text results (research, email, calendar...) become a card in the
+        # chat panel -- shown without taking focus.
         self._call_js("jarvis.setInfo", title, tag, text)
+        if self._layout != "panel":
+            self.set_layout("panel")
 
     def set_map_stage(self, title: str, image_path: str):
         self._smart_dash()
@@ -723,6 +987,19 @@ class JarvisUI:
         self._cancel_hide()
         if self._stage_mode == "embed":
             return  # never auto-hide out from under a live embedded app
+        # 2026-11-07 companion: the caption pill folds back into the orb a
+        # few seconds after a turn; the panel/dashboard after a longer idle.
+        if self._layout == "pill":
+            self._schedule_collapse(seconds + 3)
+            return
+        if self._layout == "panel":
+            self._schedule_collapse(45)
+            return
+        if self._layout == "full" and not self._full_by_user:
+            self._schedule_collapse(max(seconds, 30))
+            return
+        if self._layout in ("orb", "full"):
+            return
         self._hide_timer = threading.Timer(seconds, self._background_and_clear)
         self._hide_timer.daemon = True
         self._hide_timer.start()
